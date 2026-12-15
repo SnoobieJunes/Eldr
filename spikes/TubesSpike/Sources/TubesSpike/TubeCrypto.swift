@@ -416,6 +416,11 @@ public actor TubeEndpoint {
         guard !tubeID.isEmpty else {
             throw TubesSpikeError.wildcardTubeForbidden
         }
+        if let existing = tubes[tubeID] {
+            guard existing.tubeKind == tubeKind else {
+                throw TubesSpikeError.aiNotAllowedInHumanVault
+            }
+        }
         if tubeKind == .humanVault && !aiAdmissions.isEmpty {
             throw TubesSpikeError.aiNotAllowedInHumanVault
         }
@@ -552,6 +557,14 @@ public actor TubeEndpoint {
             let anyAI = dist.members.contains { $0.keys.participantType != .human || $0.cosignedCert != nil }
             if anyAI { throw TubesSpikeError.aiNotAllowedInHumanVault }
         }
+        let memberPubs = Set(dist.members.map(\.keys.identityPub))
+        let wrapPubs = Set(dist.wrappedKeys.map(\.recipientIdentityPub))
+        guard memberPubs.count == dist.members.count,
+              wrapPubs.count == dist.wrappedKeys.count,
+              wrapPubs == memberPubs
+        else {
+            throw TubesSpikeError.malformedInput("wrappedKeys do not match exact admitted members")
+        }
         let humansInTube = Set(dist.members.filter { $0.keys.participantType == .human }.map(\.keys.identityPub))
         guard humansInTube == workspaceHumans else {
             throw TubesSpikeError.humanOmittedFromWorkspaceTube
@@ -566,6 +579,12 @@ public actor TubeEndpoint {
                 guard dist.tubeKind == .collaborative, let cert = entry.cosignedCert else {
                     throw TubesSpikeError.aiNotAllowedInHumanVault
                 }
+                guard entry.keys.identityPub == cert.aiIdentityPub,
+                      entry.keys.dhPub == cert.aiDHPub,
+                      entry.keys.kemPub == cert.aiKEMPub
+                else {
+                    throw TubesSpikeError.malformedInput("AI member keys do not match certificate")
+                }
                 _ = try CosignedCertVerifier.verify(
                     cert,
                     expectedWorkspaceID: wsID,
@@ -578,8 +597,13 @@ public actor TubeEndpoint {
             memberMap[entry.keys.identityPub] = entry
         }
 
-        if let existing = tubes[dist.tubeID], dist.epoch <= existing.epoch {
-            throw TubesSpikeError.unknownEpoch(dist.epoch)
+        if let existing = tubes[dist.tubeID] {
+            guard existing.tubeKind == dist.tubeKind else {
+                throw TubesSpikeError.aiNotAllowedInHumanVault
+            }
+            guard dist.epoch > existing.epoch else {
+                throw TubesSpikeError.unknownEpoch(dist.epoch)
+            }
         }
 
         guard let myWrap = dist.wrappedKeys.first(where: { $0.recipientIdentityPub == identity.publicKeyData }) else {
@@ -855,8 +879,9 @@ public actor TubeEndpoint {
             if envelope.counter < chain.nextN {
                 throw TubesSpikeError.duplicateOrReplayedMessage
             }
+            let existingSkipped = state.skippedKeys[envelope.senderIdentityPub]?.count ?? 0
             let skipDelta = Int(envelope.counter - chain.nextN)
-            guard skipDelta <= PQRCConstants.maxSkip else {
+            guard existingSkipped + skipDelta <= PQRCConstants.maxSkip else {
                 throw TubesSpikeError.skippedLimitExceeded
             }
             while chain.nextN < envelope.counter {

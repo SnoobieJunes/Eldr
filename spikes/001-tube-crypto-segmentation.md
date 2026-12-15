@@ -27,7 +27,7 @@ Can a single logical Eldr Workspace / group chat be partitioned into independent
 
 | Metric / Assertion | Observed Result |
 |---|---|
-| Test suite (`Spike001TubeSegmentationTests`) | **5/5 tests passed** (`0.061s`) |
+| Test suite (`Spike001TubeSegmentationTests`) | **7/7 tests passed** (`0.092s`) |
 | 3-member (`2 humans + 1 AI`) `ML-KEM-768 + X25519` epoch wrap + unwraps | **4.20 ms** |
 | Serialized `TubeEpochDistribution` size (3 members, JSON) | **12,896 bytes** (~4.3 KB per member due to 1,184 B ML-KEM ek + 1,088 B ciphertext) |
 | 100 messages (`encrypt + 2x decrypt` across human + AI) | **52.03 ms** (~0.52 ms/msg total) |

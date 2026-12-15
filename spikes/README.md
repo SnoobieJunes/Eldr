@@ -12,7 +12,7 @@ export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 swift test --package-path spikes/TubesSpike
 ```
 
-Latest run: **18/18 tests across 5 suites passed in 0.295s**.
+Latest run: **19/19 tests across 5 suites passed in 0.404s**.
 
 ---
 

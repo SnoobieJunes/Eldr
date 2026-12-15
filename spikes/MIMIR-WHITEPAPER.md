@@ -13,7 +13,7 @@ Mímir replaces policy filtering with cryptographic blindness and replaces uncon
 
 On the authority side, dual-signed post-quantum certificates govern encrypted workspaces, and live 2-of-2 `MuSig2` keys tether agents on public Nostr and Buzz relays. Together, they make it mathematically impossible for an agent to speak, escalate permissions, or spin up rogue rooms without its human's co-signature.
 
-We implemented the design as an executable Swift 6 prototype against Eldr's core and Nostr libraries, verified 18 adversarial and metadata tests, measured key-wrap scaling from 2 to 25 endpoints, and built and tested the full mitigated cover-traffic delivery mode (Strategy C) eliminating both burst-count leakage and outer size deltas.
+We implemented the design as an executable Swift 6 prototype against Eldr's core and Nostr libraries, verified 19 adversarial and metadata tests, measured key-wrap scaling from 2 to 25 endpoints, and built and tested the full mitigated cover-traffic delivery mode (Strategy C) eliminating both burst-count leakage and outer size deltas.
 
 ---
 
@@ -215,7 +215,7 @@ Why Strategy C wins for a full product, and how its four tradeoffs are mitigated
 
 ## 6. Empirical verification and scaling
 
-All experiments ran deterministically in Swift 6.4 (`Xcode 27.1`, Apple Silicon `arm64e`) against Eldr's `PQRCCore` (`104/104` existing tests green) and `PQRCNostr` (`179/179` unit tests green) packages. All 18 spike tests across 5 suites pass in `0.295s`.
+All experiments ran deterministically in Swift 6.4 (`Xcode 27.1`, Apple Silicon `arm64e`) against Eldr's `PQRCCore` (`104/104` existing tests green) and `PQRCNostr` (`179/179` unit tests green) packages. All 19 spike tests across 5 suites pass in `0.404s`.
 
 ### 6.1 Ceremony and ratchet throughput
 

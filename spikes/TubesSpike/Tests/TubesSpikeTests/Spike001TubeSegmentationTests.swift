@@ -417,6 +417,86 @@ struct Spike001TubeSegmentationTests {
     }
 
     @Test
+    func humanVault_cannotBeDowngradedToCollaborative_andUnlistedWrappedKeyRejected() async throws {
+        let rig = try await Rig.make()
+        let aliceAIKeys = await rig.aliceAI.publicKeys
+
+        let vaultDist = try await rig.alice.createOrRotateTube(
+            tubeID: "human-vault",
+            tubeKind: .humanVault,
+            humanRecipients: rig.humanPubs,
+            aiAdmissions: []
+        )
+        try await rig.bob.applyDistribution(vaultDist)
+
+        // Attack 1: attempt to downgrade existing `human-vault` tubeID to .collaborative.
+        let req = try await rig.aliceAI.requestCosignedAccess(
+            certID: "cert-downgrade",
+            workspaceID: "ws-eldr-core",
+            tubeID: "human-vault",
+            humanIdentityPub: rig.alice.identityPublicKey,
+            notBefore: 1_800_000_000,
+            activeUntil: 1_800_003_600,
+            certEpoch: 1
+        )
+        let cert = try await rig.alice.cosignAIRequest(req)
+        await #expect(throws: TubesSpikeError.aiNotAllowedInHumanVault) {
+            _ = try await rig.alice.createOrRotateTube(
+                tubeID: "human-vault",
+                tubeKind: .collaborative,
+                humanRecipients: rig.humanPubs,
+                aiAdmissions: [(aliceAIKeys, cert)]
+            )
+        }
+
+        // Attack 2: distributor constructs a .humanVault distribution with an extra unlisted AI wrap.
+        let spoofWrap = WrappedEpochKey(
+            recipientIdentityPub: aliceAIKeys.identityPub,
+            ephemeralDHPub: Data(repeating: 0x01, count: 32),
+            kemCiphertext: Data(repeating: 0x02, count: 1088),
+            nonce: Data(repeating: 0x03, count: 12),
+            ciphertextAndTag: Data(repeating: 0x04, count: 48)
+        )
+        let badDist = TubeEpochDistribution(
+            workspaceID: "ws-eldr-core",
+            tubeID: "human-vault-2",
+            tubeKind: .humanVault,
+            epoch: 1,
+            distributorIdentityPub: vaultDist.distributorIdentityPub,
+            members: vaultDist.members,
+            wrappedKeys: vaultDist.wrappedKeys + [spoofWrap],
+            revokedCertIDs: [],
+            distributorSignature: vaultDist.distributorSignature
+        )
+        // Even if signed by Alice, Bob rejects unlisted wrappedKeys mismatch.
+        let bobFakeSigned = TubeEpochDistribution(
+            workspaceID: badDist.workspaceID,
+            tubeID: badDist.tubeID,
+            tubeKind: badDist.tubeKind,
+            epoch: badDist.epoch,
+            distributorIdentityPub: badDist.distributorIdentityPub,
+            members: badDist.members,
+            wrappedKeys: badDist.wrappedKeys,
+            revokedCertIDs: badDist.revokedCertIDs,
+            distributorSignature: try PQRCIdentity(randomSource: SeededRandomSource(seed: 101)).sign(
+                TubeEpochDistribution.preimage(
+                    workspaceID: badDist.workspaceID,
+                    tubeID: badDist.tubeID,
+                    tubeKind: badDist.tubeKind,
+                    epoch: badDist.epoch,
+                    distributorIdentityPub: badDist.distributorIdentityPub,
+                    members: badDist.members,
+                    wrappedKeys: badDist.wrappedKeys,
+                    revokedCertIDs: badDist.revokedCertIDs
+                )
+            )
+        )
+        await #expect(throws: TubesSpikeError.malformedInput("wrappedKeys do not match exact admitted members")) {
+            try await rig.bob.applyDistribution(bobFakeSigned)
+        }
+    }
+
+    @Test
     func benchmark_epochWrapAnd100Messages() async throws {
         let rig = try await Rig.make()
         let aliceAIKeys = await rig.aliceAI.publicKeys
