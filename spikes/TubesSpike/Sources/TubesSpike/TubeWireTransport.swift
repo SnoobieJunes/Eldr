@@ -24,17 +24,21 @@ public struct WireTelemetryRecord: Equatable, Sendable {
     public let relayWrapCount: Int
     public let wrapEventSizes: [Int]
     public let cleartextTagNames: Set<String>
+    public let observedPTags: [String]
     public let leakedAnyTubeMetadataInTags: Bool
 }
 
 public enum TubeWireCodec {
     /// Packages a `TubeCipherEnvelope` into a standard `RumorContent` inside a
     /// `GiftWrap.wrap(...)` (`kind: 1059`). Zero tube IDs, certs, or AI tags touch
-    /// outer Nostr event tags.
+    /// outer Nostr event tags. Optionally pads the outer rumor JSON inside `SealCipher`
+    /// (`padOuterSeal: true`) to close the 4-byte `sender_role` delta ("identity" vs "agent").
     public static func wrapForRelay(
         envelope: TubeCipherEnvelope,
         senderNostr: NostrKeypair,
         recipientNostrPubkeyHex: String,
+        recipientReceivingKey: String? = nil,
+        padOuterSeal: Bool = false,
         randomSource: any RandomSource,
         nonceSource: any NonceSource
     ) throws -> NostrEvent {
@@ -49,11 +53,23 @@ public enum TubeWireCodec {
             header: nil,
             ciphertext: paddedEnvelope
         )
-        return try GiftWrap.wrap(
+        if !padOuterSeal {
+            return try GiftWrap.wrap(
+                rumor: rumor,
+                sender: senderNostr,
+                recipientNostrPubkey: recipientNostrPubkeyHex,
+                fuzzedTimestamp: envelope.fuzzedTimestamp,
+                randomSource: randomSource,
+                nonceSource: nonceSource,
+                recipientReceivingKey: recipientReceivingKey
+            )
+        }
+        return try wrapWithPaddedSeal(
             rumor: rumor,
             sender: senderNostr,
             recipientNostrPubkey: recipientNostrPubkeyHex,
             fuzzedTimestamp: envelope.fuzzedTimestamp,
+            recipientReceivingKey: recipientReceivingKey,
             randomSource: randomSource,
             nonceSource: nonceSource
         )
@@ -64,11 +80,12 @@ public enum TubeWireCodec {
     public static func wrapCoverForRelay(
         senderNostr: NostrKeypair,
         recipientNostrPubkeyHex: String,
+        recipientReceivingKey: String? = nil,
+        padOuterSeal: Bool = false,
         fuzzedTimestamp: Int64,
         randomSource: any RandomSource,
         nonceSource: any NonceSource
     ) throws -> NostrEvent {
-        // Match the typical serialized TubeCipherEnvelope length (~700 bytes -> 1024 bucket).
         let chaff = randomSource.bytes(700)
         let paddedChaff = try Padding.pad(chaff)
         let rumor = RumorContent(
@@ -78,21 +95,103 @@ public enum TubeWireCodec {
             header: nil,
             ciphertext: paddedChaff
         )
-        return try GiftWrap.wrap(
+        if !padOuterSeal {
+            return try GiftWrap.wrap(
+                rumor: rumor,
+                sender: senderNostr,
+                recipientNostrPubkey: recipientNostrPubkeyHex,
+                fuzzedTimestamp: fuzzedTimestamp,
+                randomSource: randomSource,
+                nonceSource: nonceSource,
+                recipientReceivingKey: recipientReceivingKey
+            )
+        }
+        return try wrapWithPaddedSeal(
             rumor: rumor,
             sender: senderNostr,
             recipientNostrPubkey: recipientNostrPubkeyHex,
             fuzzedTimestamp: fuzzedTimestamp,
+            recipientReceivingKey: recipientReceivingKey,
             randomSource: randomSource,
             nonceSource: nonceSource
         )
     }
 
+    /// Mirrors `GiftWrap.wrap` while padding `rumorEventJSON` to the next 256-byte boundary
+    /// with ASCII whitespace (RFC 8259 valid JSON) before `SealCipher.encrypt`, eliminating
+    /// the 4-byte `sender_role` ("identity" vs "agent") size leak while remaining 100%
+    /// decodable by stock `GiftWrap.unwrap` without touching frozen v1 gift-wrap vectors.
+    private static func wrapWithPaddedSeal(
+        rumor: RumorContent,
+        sender: NostrKeypair,
+        recipientNostrPubkey: String,
+        fuzzedTimestamp: Int64,
+        recipientReceivingKey: String?,
+        randomSource: any RandomSource,
+        nonceSource: any NonceSource
+    ) throws -> NostrEvent {
+        let rumorJSON = try WireJSON.encoder().encode(rumor)
+        let rumorEvent = NostrEvent(
+            pubkey: sender.publicKeyHex,
+            createdAt: fuzzedTimestamp,
+            kind: PQRCConstants.rumorEventKind,
+            tags: [],
+            content: String(decoding: rumorJSON, as: UTF8.self)
+        )
+        var rumorEventJSON = try WireJSON.encoder().encode(rumorEvent)
+        let bucketStep = 256
+        let remainder = rumorEventJSON.count % bucketStep
+        if remainder != 0 {
+            rumorEventJSON.append(Data(repeating: 0x20, count: bucketStep - remainder))
+        }
+        let sealContent = try SealCipher.encrypt(
+            rumorEventJSON,
+            privateKey: sender.privateKeyData,
+            peerPublicKeyHex: recipientNostrPubkey,
+            nonceSource: nonceSource
+        )
+        let seal = try sender.sign(
+            NostrEvent(
+                pubkey: sender.publicKeyHex,
+                createdAt: fuzzedTimestamp,
+                kind: PQRCConstants.sealEventKind,
+                tags: [],
+                content: sealContent
+            ),
+            randomSource: randomSource
+        )
+        let oneTimeKey = try NostrKeypair(randomSource: randomSource)
+        let sealJSON = try WireJSON.encoder().encode(seal)
+        let wrapContent = try SealCipher.encrypt(
+            sealJSON,
+            privateKey: oneTimeKey.privateKeyData,
+            peerPublicKeyHex: recipientNostrPubkey,
+            nonceSource: nonceSource
+        )
+        let expiration = fuzzedTimestamp + PQRCConstants.expirationWindowSeconds
+        let pTag = recipientReceivingKey ?? recipientNostrPubkey
+        return try oneTimeKey.sign(
+            NostrEvent(
+                pubkey: oneTimeKey.publicKeyHex,
+                createdAt: fuzzedTimestamp,
+                kind: PQRCConstants.giftWrapEventKind,
+                tags: [["p", pTag], ["expiration", String(expiration)]],
+                content: wrapContent
+            ),
+            randomSource: randomSource
+        )
+    }
+
     public static func unwrapFromRelay(
         _ wrapEvent: NostrEvent,
-        recipientNostr: NostrKeypair
+        recipientNostr: NostrKeypair,
+        acceptsReceivingPTag: (String) -> Bool = { _ in false }
     ) throws -> (envelope: TubeCipherEnvelope, senderNostrPubkey: String) {
-        let unwrapped = try GiftWrap.unwrap(wrapEvent, recipient: recipientNostr)
+        let unwrapped = try GiftWrap.unwrap(
+            wrapEvent,
+            recipient: recipientNostr,
+            acceptsReceivingPTag: acceptsReceivingPTag
+        )
         guard let paddedBytes = unwrapped.rumor.ciphertext else {
             throw TubesSpikeError.malformedInput("missing ciphertext in rumor")
         }
@@ -111,29 +210,28 @@ public enum TubeRelayHarness {
         senderNostr: NostrKeypair,
         humanNostrPubkeys: [String],
         admittedAINostrPubkeys: [String],
+        receivingPTagsByIdentity: [String: String] = [:],
+        padOuterSeal: Bool = false,
         relay: LocalRelaySimulator,
         randomSource: any RandomSource,
         nonceSource: any NonceSource
     ) async throws -> WireTelemetryRecord {
         let realTargets: [String]
-        let coverTargets: [String]
         switch strategy {
         case .directRelayFanOut:
             realTargets = humanNostrPubkeys + admittedAINostrPubkeys
-            coverTargets = []
         case .humanOnlyRelayPlusTetherForward:
             realTargets = humanNostrPubkeys
-            coverTargets = []
         case .coverPaddedDirectFanOut:
-            // Caller passes all workspace AI pubkeys in `allWorkspaceAINostrPubkeys` via overload below.
             realTargets = humanNostrPubkeys + admittedAINostrPubkeys
-            coverTargets = []
         }
         return try await publishSplitTargets(
             envelope: envelope,
             senderNostr: senderNostr,
             realTargets: realTargets,
-            coverTargets: coverTargets,
+            coverTargets: [],
+            receivingPTagsByIdentity: receivingPTagsByIdentity,
+            padOuterSeal: padOuterSeal,
             relay: relay,
             randomSource: randomSource,
             nonceSource: nonceSource
@@ -146,6 +244,8 @@ public enum TubeRelayHarness {
         humanNostrPubkeys: [String],
         admittedAINostrPubkeys: [String],
         allWorkspaceAINostrPubkeys: [String],
+        receivingPTagsByIdentity: [String: String] = [:],
+        padOuterSeal: Bool = true,
         relay: LocalRelaySimulator,
         randomSource: any RandomSource,
         nonceSource: any NonceSource
@@ -157,6 +257,8 @@ public enum TubeRelayHarness {
             senderNostr: senderNostr,
             realTargets: humanNostrPubkeys + admittedAINostrPubkeys,
             coverTargets: coverTargets,
+            receivingPTagsByIdentity: receivingPTagsByIdentity,
+            padOuterSeal: padOuterSeal,
             relay: relay,
             randomSource: randomSource,
             nonceSource: nonceSource
@@ -168,6 +270,8 @@ public enum TubeRelayHarness {
         senderNostr: NostrKeypair,
         realTargets: [String],
         coverTargets: [String],
+        receivingPTagsByIdentity: [String: String],
+        padOuterSeal: Bool,
         relay: LocalRelaySimulator,
         randomSource: any RandomSource,
         nonceSource: any NonceSource
@@ -175,6 +279,7 @@ public enum TubeRelayHarness {
         let conn = await relay.connect()
         var sizes: [Int] = []
         var tagNames: Set<String> = []
+        var pTags: [String] = []
         var leakedMeta = false
 
         var allWraps: [NostrEvent] = []
@@ -185,6 +290,8 @@ public enum TubeRelayHarness {
                     envelope: envelope,
                     senderNostr: senderNostr,
                     recipientNostrPubkeyHex: target,
+                    recipientReceivingKey: receivingPTagsByIdentity[target],
+                    padOuterSeal: padOuterSeal,
                     randomSource: randomSource,
                     nonceSource: nonceSource
                 )
@@ -195,6 +302,8 @@ public enum TubeRelayHarness {
                 TubeWireCodec.wrapCoverForRelay(
                     senderNostr: senderNostr,
                     recipientNostrPubkeyHex: target,
+                    recipientReceivingKey: receivingPTagsByIdentity[target],
+                    padOuterSeal: padOuterSeal,
                     fuzzedTimestamp: envelope.fuzzedTimestamp,
                     randomSource: randomSource,
                     nonceSource: nonceSource
@@ -209,6 +318,9 @@ public enum TubeRelayHarness {
             }
             let rawWireBytes = try WireJSON.encoder().encode(wrap).count
             sizes.append(rawWireBytes)
+            if let p = wrap.firstTagValue("p") {
+                pTags.append(p)
+            }
             for tag in wrap.tags where !tag.isEmpty {
                 tagNames.insert(tag[0])
                 if tag.joined(separator: ":").contains(envelope.tubeID)
@@ -225,6 +337,7 @@ public enum TubeRelayHarness {
             relayWrapCount: allWraps.count,
             wrapEventSizes: sizes,
             cleartextTagNames: tagNames,
+            observedPTags: pTags,
             leakedAnyTubeMetadataInTags: leakedMeta
         )
     }

@@ -222,7 +222,7 @@ struct Spike001TubeSegmentationTests {
             try await rig.bob.applyDistribution(epoch1)
         }
 
-        // Rotate clean epoch 2 -> epoch 3, then replay epoch 2: fails with .unknownEpoch(2).
+        // Clean epoch 2 -> epoch 3, then replay epoch 2: fails with .unknownEpoch(2).
         let epoch3 = try await rig.alice.createOrRotateTube(
             tubeID: "dev-tube",
             tubeKind: .collaborative,
@@ -233,6 +233,54 @@ struct Spike001TubeSegmentationTests {
         await #expect(throws: TubesSpikeError.unknownEpoch(2)) {
             try await rig.bob.applyDistribution(epoch2)
         }
+    }
+
+    @Test
+    func emergencyAnyHumanRevocation_whileSponsoringHumanIsOffline_locksOutRogueAI() async throws {
+        let rig = try await Rig.make()
+        let aliceAIKeys = await rig.aliceAI.publicKeys
+
+        // Alice sponsors Alice-AI for a 1-hour window in dev-tube, then goes completely offline.
+        let req = try await rig.aliceAI.requestCosignedAccess(
+            certID: "cert-offline-sponsor",
+            workspaceID: "ws-eldr-core",
+            tubeID: "dev-tube",
+            humanIdentityPub: rig.alice.identityPublicKey,
+            notBefore: 1_800_000_000,
+            activeUntil: 1_800_003_600,
+            certEpoch: 1
+        )
+        let cert = try await rig.alice.cosignAIRequest(req)
+        let epoch1 = try await rig.alice.createOrRotateTube(
+            tubeID: "dev-tube",
+            tubeKind: .collaborative,
+            humanRecipients: rig.humanPubs,
+            aiAdmissions: [(aliceAIKeys, cert)]
+        )
+        try await rig.bob.applyDistribution(epoch1)
+        try await rig.aliceAI.applyDistribution(epoch1)
+
+        // Alice is now offline. Bob spots Alice-AI misbehaving and performs an emergency rotation
+        // excluding Alice-AI without needing Alice online.
+        let epoch2 = try await rig.bob.createOrRotateTube(
+            tubeID: "dev-tube",
+            tubeKind: .collaborative,
+            humanRecipients: rig.humanPubs,
+            aiAdmissions: [],
+            revokingCertIDs: ["cert-offline-sponsor"]
+        )
+        await #expect(throws: TubesSpikeError.self) {
+            try await rig.aliceAI.applyDistribution(epoch2)
+        }
+        #expect(await rig.aliceAI.hasTubeKey("dev-tube") == false)
+
+        // Bob's post-revocation message is unreadable to Alice-AI, and Alice catches up when back online.
+        let bobSecret = try await rig.bob.sendMessage(text: "Cut Alice-AI while Alice offline", inTube: "dev-tube")
+        await #expect(throws: TubesSpikeError.unknownTube("dev-tube")) {
+            _ = try await rig.aliceAI.receiveMessage(bobSecret)
+        }
+        try await rig.alice.applyDistribution(epoch2)
+        #expect(try await rig.alice.receiveMessage(bobSecret).payload.text == "Cut Alice-AI while Alice offline")
     }
 
     @Test

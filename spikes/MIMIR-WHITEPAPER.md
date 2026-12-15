@@ -13,7 +13,7 @@ Mímir replaces policy filtering with cryptographic blindness and replaces uncon
 
 On the authority side, dual-signed post-quantum certificates govern encrypted workspaces, and live 2-of-2 `MuSig2` keys tether agents on public Nostr and Buzz relays. Together, they make it mathematically impossible for an agent to speak, escalate permissions, or spin up rogue rooms without its human's co-signature.
 
-We implemented the design as an executable Swift 6 prototype against Eldr's core and Nostr libraries, verified 17 adversarial and metadata tests, measured key-wrap scaling from 2 to 25 endpoints, and identified three wire-level metadata leaks along with concrete fixes.
+We implemented the design as an executable Swift 6 prototype against Eldr's core and Nostr libraries, verified 18 adversarial and metadata tests, measured key-wrap scaling from 2 to 25 endpoints, and built and tested the full mitigated cover-traffic delivery mode (Strategy C) eliminating both burst-count leakage and outer size deltas.
 
 ---
 
@@ -188,26 +188,34 @@ flowchart TB
         B3["Result: 0% burst signal on relay"]
     end
 
-    subgraph C["Strategy C: Cover-Padded Fan-Out"]
-        C1["human_vault → 2 real + 2 chaff wraps (4,041 B each)"]
-        C2["dev-tube → 3 real + 1 chaff wrap (4,041 B each)"]
-        C3["Result: 0% burst signal for unattended cloud AIs"]
+    subgraph C["Strategy C: Cover-Padded Fan-Out (Target Default)"]
+        C1["human_vault → 2 real + 2 chaff wraps (4,181 B each)"]
+        C2["dev-tube → 3 real + 1 chaff wrap (4,181 B each)"]
+        C3["Mitigations: kind:10422 rotating p-tags + outer seal padding + any-human revoke"]
     end
 ```
 
 ### 5.1 Three concrete findings
 
-1. **Per-message certificate bloat (fixed):** Embedding the full 2.4 KB `CosignedKeyCert` (due to the 1,184-byte `ML-KEM-768` public key) inside every AI message makes AI messages trivial to spot by wrap size. Moving full certificates to tube admission, referencing only a 32-byte `certHash` per message, and bucket-padding the serialized tube envelope removes the 140-byte residual gap and locks `human_vault` and collaborative human wraps to an identical **4,041 bytes**.
-2. **Residual 4-byte `sender_role` delta (documented):** Inside Eldr's `GiftWrap.seal`, `sender_role` encodes as `"identity"` (8 bytes) for humans and `"agent"` (5 bytes) for AIs outside the padded inner ciphertext. Because `SealCipher` uses unpadded stream encryption, that 3-byte JSON difference becomes a 4-byte base64 difference on outer `kind: 1059` wraps (`4,041 B` vs. `4,037 B`). Padding the serialized rumor JSON on opt-in v2/tube envelopes closes those last 4 bytes without breaking Eldr's frozen v1 test vectors.
-3. **Burst-count leakage (fixed by Strategy B or C):** Under direct relay fan-out (Strategy A), a 2-human, 2-AI workspace emits 2 gift wraps for a `human_vault` message and 4 wraps for a `dev-tube` message, letting a passive relay classify private human chats vs. AI-admitted tubes with 100% accuracy.
+1. **Per-message certificate bloat (fixed):** Embedding the full 2.4 KB `CosignedKeyCert` (due to the 1,184-byte `ML-KEM-768` public key) inside every AI message makes AI messages trivial to spot by wrap size. Moving full certificates to tube admission, referencing only a 32-byte `certHash` per message, and bucket-padding the serialized tube envelope removes the 140-byte residual gap and locks `human_vault` and collaborative human wraps to an identical 4,041 bytes.
+2. **Residual 4-byte `sender_role` delta (fixed in Strategy C with outer seal padding):** Inside Eldr's `GiftWrap.seal`, `sender_role` encodes as `"identity"` (8 bytes) for humans and `"agent"` (5 bytes) for AIs outside the padded inner ciphertext. Because `SealCipher` uses unpadded stream encryption, that 3-byte JSON difference created a 4-byte base64 difference on outer `kind: 1059` wraps (`4,041 B` vs. `4,037 B`). Padding the serialized rumor JSON to the next 256-byte boundary before `SealCipher` closes that gap cleanly while staying decodable by stock `GiftWrap.unwrap` and keeping frozen v1 test vectors untouched: `human_vault`, `dev-human`, `dev-ai`, and opaque chaff wraps all serialize to an **exact 4,181 bytes**.
+3. **Burst-count leakage and offline async AI work (fixed by Mitigated Strategy C):** Under direct relay fan-out (Strategy A), a 2-human, 2-AI workspace emits 2 gift wraps for a `human_vault` message and 4 wraps for a `dev-tube` message, letting a passive relay classify private human chats vs. AI-admitted tubes with 100% accuracy.
 
-Under **Strategy B (Human-only relay + local tether forward)**, public relays receive wraps **only for workspace humans** (constant 2 wraps, hiding AI participation and AI pubkeys), and each human's device forwards admitted tube envelopes locally to its own tethered node. Even if a client bug leaked a `human_vault` packet across the tether, the AI still lacks keys to open it. Where an unattended remote or cloud AI must stay reachable when its human is offline, **Strategy C (Cover-padded fan-out)** sends `4,041 B` padded random chaff wraps to unadmitted AIs so every workspace message looks identical in count and size on the relay.
+Under **Strategy C (Cover-padded direct fan-out)**, which is the primary target for production Eldr workspaces, every workspace message emits `|H| + |A_ws|` uniform `4,181 B` wraps directly to every human and workspace AI endpoint. Non-admitted AIs (and all AIs during `human_vault` bursts) receive indistinguishable padded chaff wraps that they silently discard.
+
+Why Strategy C wins for a full product, and how its four tradeoffs are mitigated up front:
+
+- **Offline-human async collaboration:** Because wraps land directly on the relay for the AI's endpoint, a sponsoring human can co-sign a `CosignedKeyCert`, close their phone, and get on a flight while their remote or cloud AI keeps reading and replying inside its admitted tube. (Strategy B, human-only relay forwarding, requires the owner's device to stay awake as a bridge, though it remains a zero-chaff option for local companion links.)
+- **Mitigation 1 (Unlinkable AI routing via `kind: 10422`):** Rather than exposing static AI `npub`s across bursts or workspaces, AIs subscribe via Eldr's rotating `kind: 10422` ephemeral receiving `p`-tags (with per-workspace Nostr keys on anchor-gated relays). Note that `kind: 10422` is strictly a **routing-tag privacy control**, not a post-quantum primitive: content confidentiality is already post-quantum via `ML-KEM-768 + X25519`.
+- **Mitigation 2 (Exact byte parity via outer seal padding):** Every real human wrap, real AI wrap, and cover chaff wrap lands at exactly `4,181 B`.
+- **Mitigation 3 (Any-human emergency revocation while sponsor is offline):** Because Strategy C keeps a pre-approved AI reachable while its sponsor is offline, a single human's device cannot cut it off by disconnecting. Every invited human in the workspace therefore holds authority to trigger an emergency `TubeRekey` (`epoch + 1`) revoking a misbehaving AI immediately without waiting for the sponsor to come back online (verified directly in tests). Default `CosignedKeyCert` windows stay short (15–60 minutes).
+- **Mitigation 4 (Timing correlation and chunk amplification):** Even with identical wrap counts and `4,181 B` envelopes, AIs reply to `dev-tube` prompts and stay silent after `human_vault` bursts, and >64 KB chunked pastes multiply cover wraps across chunks. Both are explicit cost/traffic-analysis properties documented in Section 7.
 
 ---
 
 ## 6. Empirical verification and scaling
 
-All experiments ran deterministically in Swift 6.4 (`Xcode 27.1`, Apple Silicon `arm64e`) against Eldr's `PQRCCore` (`104/104` existing tests green) and `PQRCNostr` (`179/179` unit tests green) packages. All 17 spike tests across 5 suites pass in `0.300s`.
+All experiments ran deterministically in Swift 6.4 (`Xcode 27.1`, Apple Silicon `arm64e`) against Eldr's `PQRCCore` (`104/104` existing tests green) and `PQRCNostr` (`179/179` unit tests green) packages. All 18 spike tests across 5 suites pass in `0.295s`.
 
 ### 6.1 Ceremony and ratchet throughput
 
@@ -237,7 +245,8 @@ Every security claim was exercised by active attack tests in the suite:
 
 - Unadmitted AIs fail to unwrap or decrypt `human_vault` and peer tubes (`Bob-AI` fails on `dev-tube`; `Alice-AI` fails on `ops-tube`).
 - Memory snapshots captured from an AI after message 9 fail to decrypt messages 0 through 9 (`epoch_secret` wiped; one-way chains enforced).
-- Revoking an AI rotates the epoch via fresh `ML-KEM-768` encapsulations, deletes stale state on the revoked AI, and rejects replayed earlier epochs.
+- Revoking an AI rotates the epoch via fresh `ML-KEM-768` encapsulations, deletes stale state on the revoked AI, and rejects replayed earlier epochs. Any workspace human can perform this revocation even while the AI's sponsoring human is offline.
+- Under Mitigated Strategy C with rotating `kind: 10422` `p`-tags and padded outer seals, an admitted AI decrypts and replies asynchronously while its human is offline, non-admitted AIs discard chaff, and every emitted wrap measures an exact `4,181 B`.
 - Read-only AIs decrypt their admitted tube but fail both locally and at receiving peers if they craft and sign a ciphertext envelope, request `create_tube`, or claim a `.human` role.
 - Stock `LocalRelaySimulator` accepts 2-of-2 `MuSig2` events and rejects solo AI `kind: 9007` channel creations and solo human framing with `invalid: bad sig`.
 
@@ -247,14 +256,14 @@ Every security claim was exercised by active attack tests in the suite:
 
 1. **In-process on-device inference (iOS app RAM):** Key isolation is mathematically airtight when an AI runs on a separate endpoint, daemon, companion Mac, or isolated worker process (`eldr-node`, Huginn, Buzz bot, remote agent). When Apple `FoundationModels` runs inside the same iOS process memory that already renders decrypted human chats, iOS places the whole app in one sandbox; separating those calls stays software-enforced unless local inference moves to an isolated OS extension or worker process.
 2. **Malicious human insiders:** Because invited humans hold keys to every tube in the workspace, cryptography cannot stop a human from reading `human_vault` on screen and copying text into an un-tethered model manually.
-3. **Classical horizon of `MuSig2`:** `secp256k1` Schnorr protects live authorization on today's Nostr and Buzz relays; long-term message confidentiality remains guarded by `ML-KEM-768 + X25519` inside PQRC tubes.
-4. **Unfixed v1 relay patterns:** Client IP visibility, WebSocket keepalive cadence, and chunk burst counts for large payloads remain documented limits in Eldr's Threat Model (`docs/THREAT_MODEL.md` §2).
+3. **What is post-quantum today vs. classical:** Message confidentiality inside Eldr and Mímir tubes is already post-quantum (`ML-KEM-768 + X25519` + `AES-256-GCM`). Where classical cryptography remains today is strictly **signatures and Nostr outer framing**: `Ed25519` signs certificates and tube packets (pending OS/Apple `CryptoKit` post-quantum signature support such as ML-DSA), and `secp256k1` (`BIP-340` / `MuSig2` / `SealCipher` ECDH) handles Nostr relay identity and gift-wrap envelopes. By contrast, `kind: 10422` ephemeral keys are a **routing-tag privacy rotation**, not a PQ layer.
+4. **Relay timing and chunk bursts:** Even under Strategy C, an observer can correlate whether an AI replies shortly after a burst, and >64 KB multi-chunk messages amplify cover wraps per chunk. Client IP visibility and WebSocket keepalive cadence remain documented bounds in Eldr's Threat Model (`docs/THREAT_MODEL.md` §2).
 
 ---
 
 ## 8. Path into Eldr
 
-1. **Phase 1 (Private PQRC workspaces):** Build segmented workspace tubes and dual-signed `CosignedKeyCert` admission into `PQRCCore` and `PQRCNostr` with isolated endpoint keys for companion and remote nodes (`eldr-node`, Huginn), starting with direct relay fan-out and tracking the burst-count plus v2 seal-padding fixes in `SnoobieJunes/Eldr#54`.
+1. **Phase 1 (Private PQRC workspaces):** Build segmented workspace tubes, dual-signed `CosignedKeyCert` admission, and Strategy C with its full mitigation stack (`kind: 10422` rotating routing tags, outer seal padding, short default cert TTLs, and any-human emergency revocation) into `PQRCCore` and `PQRCNostr` (`SnoobieJunes/Eldr#54`), with Strategy B as an optional zero-chaff optimization for local companion links.
 2. **Phase 2 (Public Nostr and Buzz relays):** Tether `eldr-buzz-agent` and `BuzzGateway` public identities via 2-of-2 BIP-327 `MuSig2` co-signing (`SnoobieJunes/Eldr#55`) so stock Buzz relays reject solo rogue AI messages and channel creation natively.
 
 ---

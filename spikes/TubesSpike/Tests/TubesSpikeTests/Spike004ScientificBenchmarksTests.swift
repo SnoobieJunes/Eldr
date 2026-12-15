@@ -147,45 +147,125 @@ struct Spike004ScientificBenchmarksTests {
         try await bob.applyDistribution(dDist)
         try await ai1.applyDistribution(dDist)
 
-        let relay = LocalRelaySimulator()
-        let vEnv = try await alice.sendMessage(text: "secret vault", inTube: "human-vault")
-        let dEnv = try await alice.sendMessage(text: "dev message", inTube: "dev-tube")
+        // Strategy C with all mitigations enabled (`padOuterSeal: true` + EphemeralKeyManager `kind: 10422`):
+        // 1. Offline-human async work: Alice approves ai1 and goes offline; Bob messages dev-tube & human-vault.
+        // 2. Rotating `kind: 10422` receiving p-tags hide static AI & human pubkeys on public relays.
+        // 3. `padOuterSeal: true` eliminates the 4-byte `sender_role` delta so EVERY wrap is identical to the byte!
+        let aliceEphemeral = EphemeralKeyManager(identity: aliceID, randomSource: rA)
+        let bobEphemeral = EphemeralKeyManager(identity: bobID, randomSource: rB)
+        let ai1Ephemeral = EphemeralKeyManager(identity: ai1ID, randomSource: rAI1)
+        let ai2Ephemeral = EphemeralKeyManager(identity: ai2ID, randomSource: rAI2)
+
+        let pTagsEpoch1: [String: String] = [
+            aliceNostr.publicKeyHex: try await aliceEphemeral.currentPTag(for: aliceID.publicKeyData.hexString),
+            bobNostr.publicKeyHex: try await bobEphemeral.currentPTag(for: bobID.publicKeyData.hexString),
+            ai1Nostr.publicKeyHex: try await ai1Ephemeral.currentPTag(for: ai1ID.publicKeyData.hexString),
+            ai2Nostr.publicKeyHex: try await ai2Ephemeral.currentPTag(for: ai2ID.publicKeyData.hexString),
+        ]
+        // Confirm ephemeral p-tags are NOT long-term Nostr pubkeys.
+        #expect(!pTagsEpoch1.values.contains(ai1Nostr.publicKeyHex))
+        #expect(!pTagsEpoch1.values.contains(ai2Nostr.publicKeyHex))
+
+        // Public relay (anchorGating: false) serving kind: 1059 by rotating kind: 10422 p-tag.
+        let relay = LocalRelaySimulator(anchorGating: false)
+        let vEnv = try await bob.sendMessage(text: "secret vault while alice offline", inTube: "human-vault")
+        let dEnv = try await bob.sendMessage(text: "dev task while alice offline", inTube: "dev-tube")
 
         let allAIs = [ai1Nostr.publicKeyHex, ai2Nostr.publicKeyHex]
         let tVault = try await TubeRelayHarness.publishWithCoverFanOut(
-            envelope: vEnv, senderNostr: aliceNostr,
+            envelope: vEnv, senderNostr: bobNostr,
             humanNostrPubkeys: [aliceNostr.publicKeyHex, bobNostr.publicKeyHex],
             admittedAINostrPubkeys: [],
             allWorkspaceAINostrPubkeys: allAIs,
-            relay: relay, randomSource: rA, nonceSource: rA
+            receivingPTagsByIdentity: pTagsEpoch1,
+            padOuterSeal: true,
+            relay: relay, randomSource: rB, nonceSource: rB
         )
         let tDev = try await TubeRelayHarness.publishWithCoverFanOut(
-            envelope: dEnv, senderNostr: aliceNostr,
+            envelope: dEnv, senderNostr: bobNostr,
             humanNostrPubkeys: [aliceNostr.publicKeyHex, bobNostr.publicKeyHex],
             admittedAINostrPubkeys: [ai1Nostr.publicKeyHex],
             allWorkspaceAINostrPubkeys: allAIs,
-            relay: relay, randomSource: rA, nonceSource: rA
+            receivingPTagsByIdentity: pTagsEpoch1,
+            padOuterSeal: true,
+            relay: relay, randomSource: rB, nonceSource: rB
         )
 
-        // Relay observes constant 4 wraps and identical 4041 B size for human-vault and dev-tube cover wraps!
+        // Relay observes constant 4 wraps and exact identical byte size across human_vault, dev-human, and chaff!
         #expect(tVault.relayWrapCount == 4)
         #expect(tDev.relayWrapCount == 4)
-        #expect(tVault.wrapEventSizes == [4041, 4041, 4041, 4041])
-        #expect(tDev.wrapEventSizes == [4041, 4041, 4041, 4041])
+        #expect(Set(tVault.wrapEventSizes).count == 1)
+        #expect(tVault.wrapEventSizes == tDev.wrapEventSizes)
 
-        // Non-admitted ai2 receives ONLY opaque chaff for human-vault and cannot decode any TubeCipherEnvelope.
+        // Alice-AI works asynchronously while Alice is completely offline: fetches via its rotating 10422 p-tag,
+        // discards human_vault chaff, decrypts dev-tube, and posts an AI reply back to dev-tube!
+        let ai1Accepted = await ai1Ephemeral.allAcceptedPTags()
+        let ai1Conn = await relay.connect()
+        let ai1Stream = await ai1Conn.subscribe([NostrFilter(kinds: [PQRCConstants.giftWrapEventKind], pTags: Array(ai1Accepted))])
+        var ai1DevMessages: [DecryptedTubeMessage] = []
+        var ai1EventsSeen = 0
+        for try await ev in ai1Stream {
+            if let (tubeEnv, _) = try? TubeWireCodec.unwrapFromRelay(
+                ev, recipientNostr: ai1Nostr, acceptsReceivingPTag: { ai1Accepted.contains($0) }
+            ) {
+                ai1DevMessages.append(try await ai1.receiveMessage(tubeEnv))
+            }
+            ai1EventsSeen += 1
+            if ai1EventsSeen == 2 { break }
+        }
+        #expect(ai1DevMessages.map(\.payload.text) == ["dev task while alice offline"])
+
+        // Rotate AI1's kind: 10422 ephemeral p-tag before Alice-AI replies (or for next turn).
+        let ai1NextBundle = try await ai1Ephemeral.rotate(for: ai1ID.publicKeyData.hexString)
+        #expect(ai1NextBundle.pTag != pTagsEpoch1[ai1Nostr.publicKeyHex])
+
+        // Alice-AI replies to dev-tube via Strategy C with padOuterSeal: true.
+        // Note: AI wrap matches EXACT SAME byte size as human_vault & dev-human (0-byte delta!).
+        let aiReplyEnv = try await ai1.sendMessage(text: "async patch ready while Alice offline", inTube: "dev-tube")
+        let tAIReply = try await TubeRelayHarness.publishWithCoverFanOut(
+            envelope: aiReplyEnv, senderNostr: ai1Nostr,
+            humanNostrPubkeys: [aliceNostr.publicKeyHex, bobNostr.publicKeyHex],
+            admittedAINostrPubkeys: [ai1Nostr.publicKeyHex],
+            allWorkspaceAINostrPubkeys: allAIs,
+            receivingPTagsByIdentity: pTagsEpoch1,
+            padOuterSeal: true,
+            relay: relay, randomSource: rAI1, nonceSource: rAI1
+        )
+        #expect(tAIReply.wrapEventSizes == tVault.wrapEventSizes)
+
+        // When Alice reconnects later, she pulls all 3 messages (vault + dev + async AI reply) seamlessly.
+        let aliceAccepted = await aliceEphemeral.allAcceptedPTags()
+        let aliceConn = await relay.connect()
+        let aliceStream = await aliceConn.subscribe([NostrFilter(kinds: [PQRCConstants.giftWrapEventKind], pTags: Array(aliceAccepted))])
+        var aliceRead: [String] = []
+        for try await ev in aliceStream {
+            let (tubeEnv, _) = try TubeWireCodec.unwrapFromRelay(
+                ev, recipientNostr: aliceNostr, acceptsReceivingPTag: { aliceAccepted.contains($0) }
+            )
+            aliceRead.append(try await alice.receiveMessage(tubeEnv).payload.text)
+            if aliceRead.count == 3 { break }
+        }
+        #expect(aliceRead == [
+            "secret vault while alice offline",
+            "dev task while alice offline",
+            "async patch ready while Alice offline",
+        ])
+
+        // Non-admitted ai2 receives ONLY opaque chaff for all bursts and cannot decode any TubeCipherEnvelope.
+        let ai2Accepted = await ai2Ephemeral.allAcceptedPTags()
         let ai2Conn = await relay.connect()
-        try await ai2Conn.authenticate(keypair: ai2Nostr, randomSource: rAI2)
-        let stream = await ai2Conn.subscribe([NostrFilter(kinds: [PQRCConstants.giftWrapEventKind], pTags: [ai2Nostr.publicKeyHex])])
+        let stream = await ai2Conn.subscribe([NostrFilter(kinds: [PQRCConstants.giftWrapEventKind], pTags: Array(ai2Accepted))])
         var coverReceived = 0
         for try await ev in stream {
             #expect(throws: Error.self) {
-                _ = try TubeWireCodec.unwrapFromRelay(ev, recipientNostr: ai2Nostr)
+                _ = try TubeWireCodec.unwrapFromRelay(
+                    ev, recipientNostr: ai2Nostr, acceptsReceivingPTag: { ai2Accepted.contains($0) }
+                )
             }
             coverReceived += 1
-            if coverReceived == 2 { break }
+            if coverReceived == 3 { break }
         }
-        #expect(coverReceived == 2)
-        print("[BENCH Spike004 Strategy C] human-vault sizes=\(tVault.wrapEventSizes), dev-tube sizes=\(tDev.wrapEventSizes)")
+        #expect(coverReceived == 3)
+        print("[BENCH Spike004 Strategy C Mitigated] vault=\(tVault.wrapEventSizes), dev-human=\(tDev.wrapEventSizes), dev-ai=\(tAIReply.wrapEventSizes), rotated10422=true")
     }
 }
