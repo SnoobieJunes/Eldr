@@ -1,7 +1,8 @@
 # Eldr Spike: Cryptographically Cosigned Keys & Segmented "Tubes"
 
 **Status:** Feasibility Spike Complete (all 4 sub-spikes + scaling suite **PROVEN**; zero production packages modified).  
-**White Paper:** [`spikes/MIMIR-WHITEPAPER.md`](MIMIR-WHITEPAPER.md) (Bitcoin-style specification & threat model draft).  
+**White Paper:** [`spikes/MIMIR-WHITEPAPER.md`](MIMIR-WHITEPAPER.md) (blog-ready edition with Mermaid + high-res PNG/SVG diagrams under [`spikes/diagrams/`](diagrams/)).  
+**Tracked Issues:** [`SnoobieJunes/Eldr#54`](https://github.com/SnoobieJunes/Eldr/issues/54) (burst-count leak + v2 seal padding), [`SnoobieJunes/Eldr#55`](https://github.com/SnoobieJunes/Eldr/issues/55) (MuSig2 for Buzz relays).  
 **Code:** [`spikes/TubesSpike/`](TubesSpike/) (`swift test` against real `PQRCCore` + `PQRCNostr` + `swift-crypto 4.5.0` + `swift-secp256k1 0.23.2`).
 
 ## Run the spike suite

@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 620" width="1280" height="620">
+  <defs>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" stroke-width="0.7"/>
+    </pattern>
+    <marker id="arrow-rose" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#fb7185"/>
+    </marker>
+    <marker id="arrow-emerald" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24"/>
+    </marker>
+  </defs>
+
+  <rect width="1280" height="620" rx="16" fill="#090e1a"/>
+  <rect width="1280" height="620" rx="16" fill="url(#grid)"/>
+
+  <text x="44" y="54" fill="#f8fafc" font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="700">Relay Wire Metadata: Fixing the Burst-Count Leak</text>
+  <text x="44" y="80" fill="#94a3b8" font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="14">Measured across a 2-Human + 2-AI workspace over kind:1059 NIP-59 gift wraps (LocalRelaySimulator)</text>
+
+  <!-- Strategy A -->
+  <rect x="44" y="106" width="380" height="438" rx="12" fill="#0f172a" stroke="#fb7185" stroke-width="1.5"/>
+  <rect x="64" y="124" width="234" height="24" rx="5" fill="#4c0519"/>
+  <text x="76" y="140" fill="#fda4af" font-family="Menlo, Consolas, monospace" font-size="11" font-weight="700">STRATEGY A: DIRECT RELAY FAN-OUT</text>
+  <text x="64" y="172" fill="#e2e8f0" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="14" font-weight="700">Relay sees who gets wrapped</text>
+
+  <rect x="64" y="194" width="340" height="84" rx="8" fill="#1e293b" stroke="#475569" stroke-width="1"/>
+  <text x="80" y="220" fill="#34d399" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700">human_vault message</text>
+  <text x="80" y="242" fill="#cbd5e1" font-family="Menlo, Consolas, monospace" font-size="12">Wraps emitted: 2 (H1, H2)</text>
+  <text x="80" y="262" fill="#94a3b8" font-family="Menlo, Consolas, monospace" font-size="11">Size: 4,041 B each (padded inner)</text>
+
+  <rect x="64" y="294" width="340" height="84" rx="8" fill="#1e293b" stroke="#475569" stroke-width="1"/>
+  <text x="80" y="320" fill="#22d3ee" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700">dev-tube message</text>
+  <text x="80" y="342" fill="#cbd5e1" font-family="Menlo, Consolas, monospace" font-size="12">Wraps emitted: 4 (H1, H2, AI1, AI2)</text>
+  <text x="80" y="362" fill="#94a3b8" font-family="Menlo, Consolas, monospace" font-size="11">AI p-tags exposed to relay</text>
+
+  <rect x="64" y="398" width="340" height="124" rx="8" fill="#3b0712" stroke="#fb7185" stroke-width="1.2"/>
+  <text x="80" y="426" fill="#fda4af" font-family="Menlo, Consolas, monospace" font-size="13" font-weight="700">LEAK: 100% Classification</text>
+  <text x="80" y="450" fill="#fecdd3" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="12.5">Passive relay counts burst sizes (2 vs 4)</text>
+  <text x="80" y="468" fill="#fecdd3" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="12.5">and immediately distinguishes private</text>
+  <text x="80" y="486" fill="#fecdd3" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="12.5">human talks from AI-admitted tubes.</text>
+  <text x="80" y="508" fill="#fda4af" font-family="Menlo, Consolas, monospace" font-size="10.5">Tracked for fix in SnoobieJunes/Eldr#54</text>
+
+  <!-- Strategy B -->
+  <rect x="450" y="106" width="380" height="438" rx="12" fill="#0f172a" stroke="#34d399" stroke-width="1.8"/>
+  <rect x="470" y="124" width="316" height="24" rx="5" fill="#064e3b"/>
+  <text x="482" y="140" fill="#6ee7b7" font-family="Menlo, Consolas, monospace" font-size="11" font-weight="700">STRATEGY B: HUMAN RELAY + TETHER FORWARD</text>
+  <text x="470" y="172" fill="#e2e8f0" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="14" font-weight="700">Recommended Default (Zero Extra Wraps)</text>
+
+  <rect x="470" y="194" width="340" height="84" rx="8" fill="#1e293b" stroke="#34d399" stroke-width="1.2"/>
+  <text x="486" y="220" fill="#34d399" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700">human_vault message</text>
+  <text x="486" y="242" fill="#e2e8f0" font-family="Menlo, Consolas, monospace" font-size="12">Relay wraps: 2 (H1, H2 only)</text>
+  <text x="486" y="262" fill="#94a3b8" font-family="Menlo, Consolas, monospace" font-size="11">Size: 4,041 B each • 0 tether forwards</text>
+
+  <rect x="470" y="294" width="340" height="84" rx="8" fill="#1e293b" stroke="#34d399" stroke-width="1.2"/>
+  <text x="486" y="320" fill="#22d3ee" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700">dev-tube message</text>
+  <text x="486" y="342" fill="#e2e8f0" font-family="Menlo, Consolas, monospace" font-size="12">Relay wraps: 2 (H1, H2 only)</text>
+  <text x="486" y="362" fill="#a7f3d0" font-family="Menlo, Consolas, monospace" font-size="11">Humans forward locally to own tethered AI</text>
+
+  <rect x="470" y="398" width="340" height="124" rx="8" fill="#064e3b" fill-opacity="0.45" stroke="#34d399" stroke-width="1.2"/>
+  <text x="486" y="426" fill="#6ee7b7" font-family="Menlo, Consolas, monospace" font-size="13" font-weight="700">RESULT: 0% Burst Signal</text>
+  <text x="486" y="450" fill="#d1fae5" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="12.5">Relays see constant 2 wraps and zero AI</text>
+  <text x="486" y="468" fill="#d1fae5" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="12.5">pubkeys. Even if a bug leaked Tube 0</text>
+  <text x="486" y="486" fill="#d1fae5" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="12.5">over the tether, AI still lacks keys.</text>
+  <text x="486" y="508" fill="#6ee7b7" font-family="Menlo, Consolas, monospace" font-size="10.5">Matches Eldr phone↔Mac/node tether</text>
+
+  <!-- Strategy C -->
+  <rect x="856" y="106" width="380" height="438" rx="12" fill="#0f172a" stroke="#fbbf24" stroke-width="1.5"/>
+  <rect x="876" y="124" width="268" height="24" rx="5" fill="#451a03"/>
+  <text x="888" y="140" fill="#fde68a" font-family="Menlo, Consolas, monospace" font-size="11" font-weight="700">STRATEGY C: COVER-PADDED FAN-OUT</text>
+  <text x="876" y="172" fill="#e2e8f0" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="14" font-weight="700">For Unattended Remote / Cloud AIs</text>
+
+  <rect x="876" y="194" width="340" height="84" rx="8" fill="#1e293b" stroke="#fbbf24" stroke-width="1.2"/>
+  <text x="892" y="220" fill="#34d399" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700">human_vault message</text>
+  <text x="892" y="242" fill="#e2e8f0" font-family="Menlo, Consolas, monospace" font-size="12">Wraps: 2 real (H) + 2 chaff (AI)</text>
+  <text x="892" y="262" fill="#fde68a" font-family="Menlo, Consolas, monospace" font-size="11">All 4 wraps = exact 4,041 B each</text>
+
+  <rect x="876" y="294" width="340" height="84" rx="8" fill="#1e293b" stroke="#fbbf24" stroke-width="1.2"/>
+  <text x="892" y="320" fill="#22d3ee" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700">dev-tube message (AI1 admitted, AI2 not)</text>
+  <text x="892" y="342" fill="#e2e8f0" font-family="Menlo, Consolas, monospace" font-size="12">Wraps: 3 real + 1 opaque chaff</text>
+  <text x="892" y="362" fill="#fde68a" font-family="Menlo, Consolas, monospace" font-size="11">All 4 wraps = 4,041 B (chaff discarded)</text>
+
+  <rect x="876" y="398" width="340" height="124" rx="8" fill="#451a03" fill-opacity="0.45" stroke="#fbbf24" stroke-width="1.2"/>
+  <text x="892" y="426" fill="#fde68a" font-family="Menlo, Consolas, monospace" font-size="13" font-weight="700">RESULT: 0% Burst Signal</text>
+  <text x="892" y="450" fill="#fef3c7" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="12.5">Works when human device is offline.</text>
+  <text x="892" y="468" fill="#fef3c7" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="12.5">Non-admitted AIs decrypt random</text>
+  <text x="892" y="486" fill="#fef3c7" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="12.5">chaff and learn nothing.</text>
+  <text x="892" y="508" fill="#fde68a" font-family="Menlo, Consolas, monospace" font-size="10.5">Tradeoff: (|H|+|A|)/|H| bandwidth factor</text>
+
+  <!-- Footer Note -->
+  <rect x="44" y="562" width="1192" height="40" rx="8" fill="#0f172a" stroke="#1e293b" stroke-width="1"/>
+  <text x="64" y="586" fill="#94a3b8" font-family="Menlo, Consolas, monospace" font-size="11">Inner Padding.pad removes 140 B certHash leak; opt-in seal padding closes 4 B sender_role delta (4,041 B vs 4,037 B)</text>
+  <text x="990" y="586" fill="#64748b" font-family="Menlo, Consolas, monospace" font-size="11">Mímir Draft v0.1 • Eldr Network</text>
+</svg>

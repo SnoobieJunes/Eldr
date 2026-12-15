@@ -1,0 +1,119 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 760" width="1280" height="760">
+  <defs>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" stroke-width="0.7"/>
+    </pattern>
+    <marker id="arrow-cyan" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#22d3ee"/>
+    </marker>
+    <marker id="arrow-emerald" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24"/>
+    </marker>
+    <marker id="arrow-rose" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#fb7185"/>
+    </marker>
+  </defs>
+
+  <rect width="1280" height="760" rx="16" fill="#090e1a"/>
+  <rect width="1280" height="760" rx="16" fill="url(#grid)"/>
+
+  <text x="44" y="54" fill="#f8fafc" font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="700">Two-Layer Co-Signed Authority: No Rogue AI</text>
+  <text x="44" y="80" fill="#94a3b8" font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="14">Layer A secures E2EE PQRC workspaces; Layer B enforces 2-of-2 BIP-327 MuSig2 on stock Buzz/Nostr relays</text>
+
+  <!-- TOP LAYER: Layer A (PQRC CosignedKeyCert) -->
+  <rect x="44" y="104" width="1192" height="284" rx="12" fill="#0f172a" stroke="#22d3ee" stroke-width="1.5"/>
+  <rect x="64" y="120" width="386" height="24" rx="5" fill="#083344"/>
+  <text x="76" y="136" fill="#67e8f4" font-family="Menlo, Consolas, monospace" font-size="11" font-weight="700">LAYER A: PRIVATE PQRC WORKSPACES (COSIGNED CERT)</text>
+
+  <!-- Step 1: AI generates keys + CSR -->
+  <rect x="64" y="162" width="290" height="196" rx="8" fill="#1e293b" stroke="#22d3ee" stroke-width="1.4"/>
+  <text x="82" y="190" fill="#67e8f4" font-family="Menlo, Consolas, monospace" font-size="13" font-weight="700">1. AI Endpoint (Isolated)</text>
+  <text x="82" y="214" fill="#e2e8f0" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="12">Generates own keys locally:</text>
+  <text x="82" y="236" fill="#94a3b8" font-family="Menlo, Consolas, monospace" font-size="11.5">A_sig (Ed25519)</text>
+  <text x="82" y="254" fill="#94a3b8" font-family="Menlo, Consolas, monospace" font-size="11.5">A_dh  (X25519)</text>
+  <text x="82" y="272" fill="#94a3b8" font-family="Menlo, Consolas, monospace" font-size="11.5">A_kem (ML-KEM-768)</text>
+  <text x="82" y="298" fill="#cbd5e1" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="12">Signs scoped request (tubeID,</text>
+  <text x="82" y="316" fill="#cbd5e1" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="12">caps, expiry) with A_sig.</text>
+  <text x="82" y="340" fill="#fb7185" font-family="Menlo, Consolas, monospace" font-size="10.5">Never touches Human H_id</text>
+
+  <line x1="354" y1="260" x2="424" y2="260" stroke="#22d3ee" stroke-width="2" marker-end="url(#arrow-cyan)"/>
+  <text x="364" y="248" fill="#67e8f4" font-family="Menlo, Consolas, monospace" font-size="10">CSR</text>
+
+  <!-- Step 2: Human inspects + cosigns -->
+  <rect x="428" y="162" width="330" height="196" rx="8" fill="#064e3b" fill-opacity="0.45" stroke="#34d399" stroke-width="1.5"/>
+  <text x="446" y="190" fill="#6ee7b7" font-family="Menlo, Consolas, monospace" font-size="13" font-weight="700">2. Human Cosigns (Phone / H_id)</text>
+  <text x="446" y="216" fill="#e2e8f0" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="12">• Rejects wildcard tubeID ("")</text>
+  <text x="446" y="238" fill="#e2e8f0" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="12">• Rejects createTube escalation</text>
+  <text x="446" y="260" fill="#e2e8f0" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="12">• Verifies AI sig over length-prefixed</text>
+  <text x="456" y="278" fill="#e2e8f0" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="12">canonical preimage</text>
+  <text x="446" y="302" fill="#d1fae5" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="12">• Adds H_id signature + wraps tube</text>
+  <text x="456" y="320" fill="#d1fae5" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="12">epoch key (X25519 + ML-KEM-768)</text>
+  <text x="446" y="342" fill="#6ee7b7" font-family="Menlo, Consolas, monospace" font-size="10.5">0.11 ms verify • Supports offline windows</text>
+
+  <line x1="758" y1="260" x2="828" y2="260" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-emerald)"/>
+  <text x="762" y="248" fill="#6ee7b7" font-family="Menlo, Consolas, monospace" font-size="10">Cert</text>
+
+  <!-- Step 3: Peers enforce fail-closed -->
+  <rect x="832" y="162" width="380" height="196" rx="8" fill="#1e293b" stroke="#34d399" stroke-width="1.5"/>
+  <text x="850" y="190" fill="#f8fafc" font-family="Menlo, Consolas, monospace" font-size="13" font-weight="700">3. Peer Verification Gates</text>
+  <text x="850" y="218" fill="#34d399" font-family="Menlo, Consolas, monospace" font-size="11.5">✓ Dual Ed25519 signatures match</text>
+  <text x="850" y="240" fill="#34d399" font-family="Menlo, Consolas, monospace" font-size="11.5">✓ Both workspace &amp; tube IDs match</text>
+  <text x="850" y="262" fill="#34d399" font-family="Menlo, Consolas, monospace" font-size="11.5">✓ certHash in signed message AD</text>
+  <text x="850" y="294" fill="#fb7185" font-family="Menlo, Consolas, monospace" font-size="11.5">✕ Read-only AI attempting write → DROPPED</text>
+  <text x="850" y="316" fill="#fb7185" font-family="Menlo, Consolas, monospace" font-size="11.5">✕ AI solo tube creation → DROPPED</text>
+  <text x="850" y="338" fill="#fb7185" font-family="Menlo, Consolas, monospace" font-size="11.5">✕ AI claiming role=human → DROPPED</text>
+
+  <!-- BOTTOM LAYER: Layer B (MuSig2 for Buzz / Public Nostr Relays) -->
+  <rect x="44" y="408" width="1192" height="278" rx="12" fill="#0f172a" stroke="#fbbf24" stroke-width="1.5"/>
+  <rect x="64" y="424" width="446" height="24" rx="5" fill="#451a03"/>
+  <text x="76" y="440" fill="#fde68a" font-family="Menlo, Consolas, monospace" font-size="11" font-weight="700">LAYER B: PUBLIC NOSTR / BUZZ RELAYS (2-OF-2 BIP-327 MUSIG2)</text>
+
+  <!-- Key Aggregate Box -->
+  <rect x="64" y="466" width="334" height="196" rx="8" fill="#1e293b" stroke="#fbbf24" stroke-width="1.4"/>
+  <text x="82" y="494" fill="#fde68a" font-family="Menlo, Consolas, monospace" font-size="13" font-weight="700">Aggregate Key: P_tether</text>
+  <text x="82" y="520" fill="#e2e8f0" font-family="Menlo, Consolas, monospace" font-size="12">P_tether = MuSig2(H_ws, A_nostr)</text>
+  <text x="82" y="546" fill="#cbd5e1" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="12">Looks like a standard 32-byte BIP-340</text>
+  <text x="82" y="564" fill="#cbd5e1" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="12">pubkey to any Nostr or Buzz relay.</text>
+  <text x="82" y="594" fill="#fbbf24" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="12">Neither H_ws nor A_nostr alone holds</text>
+  <text x="82" y="612" fill="#fbbf24" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="12">the combined scalar (mutual non-framing).</text>
+  <text x="82" y="642" fill="#94a3b8" font-family="Menlo, Consolas, monospace" font-size="10.5">Note: Used for event auth, not SealCipher ECDH</text>
+
+  <line x1="398" y1="530" x2="452" y2="530" stroke="#fbbf24" stroke-width="2" marker-end="url(#arrow-amber)"/>
+  <line x1="398" y1="610" x2="452" y2="610" stroke="#fb7185" stroke-width="2" stroke-dasharray="4,3" marker-end="url(#arrow-rose)"/>
+
+  <!-- Co-sign Ceremony -->
+  <rect x="456" y="466" width="386" height="94" rx="8" fill="#064e3b" fill-opacity="0.35" stroke="#34d399" stroke-width="1.4"/>
+  <text x="474" y="492" fill="#6ee7b7" font-family="Menlo, Consolas, monospace" font-size="12.5" font-weight="700">Live 2-Round Policy-Gated Signing (4.85 ms)</text>
+  <text x="474" y="514" fill="#e2e8f0" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="12">1. AI sends proposed event + nonce to Human</text>
+  <text x="474" y="532" fill="#e2e8f0" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="12">2. Human checks kind, p-tags, expiry; emits partial sig</text>
+  <text x="474" y="548" fill="#6ee7b7" font-family="Menlo, Consolas, monospace" font-size="10.5">Single-use ~Copyable SecureNonce (zeroed after sign)</text>
+
+  <!-- Rogue Attempt -->
+  <rect x="456" y="572" width="386" height="90" rx="8" fill="#3b0712" stroke="#fb7185" stroke-width="1.4"/>
+  <text x="474" y="598" fill="#fda4af" font-family="Menlo, Consolas, monospace" font-size="12.5" font-weight="700">Rogue Attempt (Solo AI or Policy Violation)</text>
+  <text x="474" y="620" fill="#fecdd3" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="12">• AI tries solo kind:9007 channel create or rogue DM</text>
+  <text x="474" y="638" fill="#fecdd3" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="12">• Human denies partial sig; solo BIP-340 sig is invalid</text>
+  <text x="474" y="654" fill="#fda4af" font-family="Menlo, Consolas, monospace" font-size="10.5">Instant revocation: human simply stops co-signing</text>
+
+  <line x1="842" y1="513" x2="904" y2="513" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-emerald)"/>
+  <line x1="842" y1="617" x2="904" y2="617" stroke="#fb7185" stroke-width="2" stroke-dasharray="4,3" marker-end="url(#arrow-rose)"/>
+
+  <!-- Stock Relay Outcome -->
+  <rect x="908" y="466" width="304" height="196" rx="8" fill="#1e293b" stroke="#94a3b8" stroke-width="1.4"/>
+  <text x="926" y="494" fill="#f8fafc" font-family="Menlo, Consolas, monospace" font-size="13" font-weight="700">Stock Nostr / Buzz Relay</text>
+  <text x="926" y="518" fill="#cbd5e1" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="12">Zero custom server logic required.</text>
+  <rect x="926" y="534" width="268" height="44" rx="6" fill="#064e3b" stroke="#34d399" stroke-width="1"/>
+  <text x="938" y="553" fill="#6ee7b7" font-family="Menlo, Consolas, monospace" font-size="11.5" font-weight="700">2-of-2 Event → ACCEPTED</text>
+  <text x="938" y="570" fill="#d1fae5" font-family="Menlo, Consolas, monospace" font-size="10">Valid BIP-340 sig under P_tether</text>
+  <rect x="926" y="592" width="268" height="48" rx="6" fill="#4c0519" stroke="#fb7185" stroke-width="1"/>
+  <text x="938" y="612" fill="#fda4af" font-family="Menlo, Consolas, monospace" font-size="11.5" font-weight="700">Solo AI Event → REJECTED</text>
+  <text x="938" y="630" fill="#fecdd3" font-family="Menlo, Consolas, monospace" font-size="10">Relay returns: "invalid: bad sig"</text>
+
+  <!-- Footer -->
+  <rect x="44" y="702" width="1192" height="38" rx="8" fill="#0f172a" stroke="#1e293b" stroke-width="1"/>
+  <text x="64" y="725" fill="#94a3b8" font-family="Menlo, Consolas, monospace" font-size="11">All measurements verified in Swift 6.4 (Xcode 27.1, arm64e) • LocalRelaySimulator &amp; PQRCCore</text>
+  <text x="990" y="725" fill="#64748b" font-family="Menlo, Consolas, monospace" font-size="11">Mímir Draft v0.1 • Eldr Network</text>
+</svg>

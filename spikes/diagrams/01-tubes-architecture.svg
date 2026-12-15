@@ -1,0 +1,153 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720">
+  <defs>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" stroke-width="0.7"/>
+    </pattern>
+    <marker id="arrow-emerald" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+    </marker>
+    <marker id="arrow-cyan" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#22d3ee"/>
+    </marker>
+    <marker id="arrow-violet" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#a78bfa"/>
+    </marker>
+    <marker id="arrow-rose" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#fb7185"/>
+    </marker>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1280" height="720" rx="16" fill="#090e1a"/>
+  <rect width="1280" height="720" rx="16" fill="url(#grid)"/>
+
+  <!-- Title Bar -->
+  <text x="44" y="54" fill="#f8fafc" font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="700">Mímir Architecture: A Series of Cryptographic Tubes</text>
+  <text x="44" y="80" fill="#94a3b8" font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="14">Why post-decryption filtering fails — and how hybrid PQ tube keys isolate AI endpoints mathematically</text>
+
+  <!-- LEFT PANEL: Legacy Software-Filtered Chat -->
+  <rect x="44" y="106" width="410" height="534" rx="12" fill="#0f172a" stroke="#fb7185" stroke-width="1.5" stroke-dasharray="6,4"/>
+  <rect x="64" y="122" width="176" height="24" rx="5" fill="#4c0519"/>
+  <text x="76" y="138" fill="#fda4af" font-family="Menlo, Consolas, monospace" font-size="11" font-weight="700">STATUS QUO: TRUST-BY-POLICY</text>
+
+  <text x="64" y="172" fill="#e2e8f0" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="16" font-weight="700">Single Shared Group / Transcript</text>
+  <text x="64" y="194" fill="#94a3b8" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="12.5">One shared key or plaintext stream for all participants</text>
+
+  <!-- Shared Decrypt Box -->
+  <rect x="68" y="216" width="362" height="106" rx="8" fill="#1e293b" stroke="#475569" stroke-width="1.2"/>
+  <text x="86" y="242" fill="#f8fafc" font-family="Menlo, Consolas, monospace" font-size="13" font-weight="700">All Messages Decrypted Together</text>
+  <text x="86" y="266" fill="#cbd5e1" font-family="Menlo, Consolas, monospace" font-size="12">• "Payroll numbers stay private"</text>
+  <text x="86" y="286" fill="#cbd5e1" font-family="Menlo, Consolas, monospace" font-size="12">• "Refactor DoubleRatchet actor"</text>
+  <text x="86" y="306" fill="#cbd5e1" font-family="Menlo, Consolas, monospace" font-size="12">• "API key / incident note"</text>
+
+  <!-- Arrow down to App Filter -->
+  <line x1="249" y1="322" x2="249" y2="368" stroke="#fb7185" stroke-width="2" marker-end="url(#arrow-rose)"/>
+
+  <!-- Software Filter Box -->
+  <rect x="68" y="372" width="362" height="86" rx="8" fill="#3b0712" stroke="#fb7185" stroke-width="1.5"/>
+  <text x="86" y="396" fill="#fda4af" font-family="Menlo, Consolas, monospace" font-size="12.5" font-weight="700">Software Policy Filter ("if aiContext")</text>
+  <text x="86" y="418" fill="#fecdd3" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="12.5">AI simply chooses to ignore private messages.</text>
+  <text x="86" y="436" fill="#fda4af" font-family="Menlo, Consolas, monospace" font-size="10.5">Failure modes: bug, prompt injection,</text>
+  <text x="86" y="450" fill="#fda4af" font-family="Menlo, Consolas, monospace" font-size="10.5">log dump, or compromised agent node</text>
+
+  <!-- Arrow down to AI -->
+  <line x1="249" y1="458" x2="249" y2="496" stroke="#fb7185" stroke-width="2" stroke-dasharray="4,3" marker-end="url(#arrow-rose)"/>
+
+  <!-- Exposed AI Box -->
+  <rect x="68" y="500" width="362" height="114" rx="8" fill="#1e1b2e" stroke="#fb7185" stroke-width="1.5"/>
+  <text x="86" y="528" fill="#f43f5e" font-family="Menlo, Consolas, monospace" font-size="13" font-weight="700">AI Endpoint / Remote Node</text>
+  <text x="86" y="552" fill="#e2e8f0" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="12.5">Already holds key material or sees unfiltered stream.</text>
+  <text x="86" y="574" fill="#e2e8f0" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="12.5">Can mint solo events if key is un-tethered.</text>
+  <text x="86" y="598" fill="#fb7185" font-family="Menlo, Consolas, monospace" font-size="11">Result: Privacy relies on compliance, not math</text>
+
+  <!-- RIGHT PANEL: Mímir Segmented Tubes -->
+  <rect x="484" y="106" width="752" height="534" rx="12" fill="#0f172a" stroke="#22d3ee" stroke-width="1.5"/>
+  <rect x="504" y="122" width="318" height="24" rx="5" fill="#083344"/>
+  <text x="516" y="138" fill="#67e8f4" font-family="Menlo, Consolas, monospace" font-size="11" font-weight="700">MÍMIR: CRYPTOGRAPHICALLY SEGMENTED TUBES</text>
+
+  <text x="504" y="172" fill="#e2e8f0" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="16" font-weight="700">One Workspace UI, Three Independent PQ Key Schedules</text>
+  <text x="504" y="194" fill="#94a3b8" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="12.5">Humans automatically wrap every tube to all humans; AIs get keys ONLY for cosigned tubes</text>
+
+  <!-- TOP ROW: HUMANS (Alice & Bob) -->
+  <rect x="512" y="216" width="330" height="74" rx="8" fill="#064e3b" fill-opacity="0.55" stroke="#34d399" stroke-width="1.5"/>
+  <text x="530" y="242" fill="#6ee7b7" font-family="Menlo, Consolas, monospace" font-size="13" font-weight="700">Alice (Human Root H1)</text>
+  <text x="530" y="264" fill="#d1fae5" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="12">Decrypts ALL tubes: 0, 1, and 2</text>
+  <text x="530" y="280" fill="#a7f3d0" font-family="Menlo, Consolas, monospace" font-size="10.5">Creator / Invited Human (WorkspaceManifest)</text>
+
+  <rect x="876" y="216" width="330" height="74" rx="8" fill="#064e3b" fill-opacity="0.55" stroke="#34d399" stroke-width="1.5"/>
+  <text x="894" y="242" fill="#6ee7b7" font-family="Menlo, Consolas, monospace" font-size="13" font-weight="700">Bob (Human Root H2)</text>
+  <text x="894" y="264" fill="#d1fae5" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="12">Decrypts ALL tubes: 0, 1, and 2</text>
+  <text x="894" y="280" fill="#a7f3d0" font-family="Menlo, Consolas, monospace" font-size="10.5">No human can be omitted from any workspace tube</text>
+
+  <!-- Arrows from Humans to All 3 Tubes (drawn early / cleanly routed) -->
+  <line x1="600" y1="290" x2="600" y2="338" stroke="#34d399" stroke-width="1.8" marker-end="url(#arrow-emerald)"/>
+  <line x1="677" y1="290" x2="830" y2="338" stroke="#34d399" stroke-width="1.5" marker-end="url(#arrow-emerald)"/>
+  <line x1="740" y1="290" x2="1060" y2="338" stroke="#34d399" stroke-width="1.5" marker-end="url(#arrow-emerald)"/>
+
+  <line x1="940" y1="290" x2="640" y2="338" stroke="#34d399" stroke-width="1.5" marker-end="url(#arrow-emerald)"/>
+  <line x1="1000" y1="290" x2="865" y2="338" stroke="#34d399" stroke-width="1.5" marker-end="url(#arrow-emerald)"/>
+  <line x1="1100" y1="290" x2="1100" y2="338" stroke="#34d399" stroke-width="1.8" marker-end="url(#arrow-emerald)"/>
+
+  <!-- MIDDLE ROW: THE 3 TUBES -->
+  <!-- Tube 0: human_vault -->
+  <rect x="512" y="342" width="212" height="122" rx="8" fill="#132a24" stroke="#34d399" stroke-width="1.8"/>
+  <text x="528" y="366" fill="#34d399" font-family="Menlo, Consolas, monospace" font-size="13" font-weight="700">Tube 0: human_vault</text>
+  <text x="528" y="388" fill="#e2e8f0" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="12">Wrapped ONLY to {H1, H2}</text>
+  <text x="528" y="408" fill="#94a3b8" font-family="Menlo, Consolas, monospace" font-size="11">ML-KEM-768 + X25519</text>
+  <text x="528" y="426" fill="#94a3b8" font-family="Menlo, Consolas, monospace" font-size="11">HMAC-SHA256 FS chain</text>
+  <rect x="528" y="438" width="178" height="18" rx="4" fill="#4c0519"/>
+  <text x="536" y="451" fill="#fda4af" font-family="Menlo, Consolas, monospace" font-size="10" font-weight="700">ZERO AI KEY WRAPS EVER</text>
+
+  <!-- Tube 1: dev-tube -->
+  <rect x="754" y="342" width="212" height="122" rx="8" fill="#082f49" stroke="#22d3ee" stroke-width="1.8"/>
+  <text x="770" y="366" fill="#22d3ee" font-family="Menlo, Consolas, monospace" font-size="13" font-weight="700">Tube 1: dev-tube</text>
+  <text x="770" y="388" fill="#e2e8f0" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="12">Wrapped to {H1, H2, Alice-AI}</text>
+  <text x="770" y="408" fill="#94a3b8" font-family="Menlo, Consolas, monospace" font-size="11">Requires Cosigned Cert #1</text>
+  <text x="770" y="426" fill="#94a3b8" font-family="Menlo, Consolas, monospace" font-size="11">Per-sender FS + epoch rev</text>
+  <rect x="770" y="438" width="184" height="18" rx="4" fill="#083344"/>
+  <text x="778" y="451" fill="#67e8f4" font-family="Menlo, Consolas, monospace" font-size="10" font-weight="700">Bob-AI has NO key material</text>
+
+  <!-- Tube 2: ops-tube -->
+  <rect x="996" y="342" width="210" height="122" rx="8" fill="#2e1065" fill-opacity="0.7" stroke="#a78bfa" stroke-width="1.8"/>
+  <text x="1012" y="366" fill="#c4b5fd" font-family="Menlo, Consolas, monospace" font-size="13" font-weight="700">Tube 2: ops-tube</text>
+  <text x="1012" y="388" fill="#e2e8f0" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="12">Wrapped to {H1, H2, Bob-AI}</text>
+  <text x="1012" y="408" fill="#94a3b8" font-family="Menlo, Consolas, monospace" font-size="11">Requires Cosigned Cert #2</text>
+  <text x="1012" y="426" fill="#94a3b8" font-family="Menlo, Consolas, monospace" font-size="11">Per-sender FS + epoch rev</text>
+  <rect x="1012" y="438" width="184" height="18" rx="4" fill="#3b0764"/>
+  <text x="1018" y="451" fill="#ddd6fe" font-family="Menlo, Consolas, monospace" font-size="9.8" font-weight="700">Alice-AI has NO key material</text>
+
+  <!-- Arrows from Tubes to AIs -->
+  <line x1="860" y1="464" x2="770" y2="520" stroke="#22d3ee" stroke-width="2" marker-end="url(#arrow-cyan)"/>
+  <line x1="1101" y1="464" x2="1080" y2="520" stroke="#a78bfa" stroke-width="2" marker-end="url(#arrow-violet)"/>
+  <!-- Blocked paths from human_vault to AIs -->
+  <line x1="618" y1="464" x2="710" y2="520" stroke="#fb7185" stroke-width="1.5" stroke-dasharray="4,4"/>
+  <circle cx="664" cy="492" r="10" fill="#4c0519" stroke="#fb7185" stroke-width="1.5"/>
+  <text x="660" y="496" fill="#fda4af" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700">✕</text>
+
+  <line x1="650" y1="464" x2="1010" y2="520" stroke="#fb7185" stroke-width="1.5" stroke-dasharray="4,4"/>
+  <circle cx="885" cy="500" r="10" fill="#4c0519" stroke="#fb7185" stroke-width="1.5"/>
+  <text x="881" y="504" fill="#fda4af" font-family="Menlo, Consolas, monospace" font-size="12" font-weight="700">✕</text>
+
+  <!-- BOTTOM ROW: AI ENDPOINTS -->
+  <rect x="512" y="524" width="330" height="90" rx="8" fill="#0f172a" stroke="#22d3ee" stroke-width="1.5"/>
+  <text x="530" y="550" fill="#67e8f4" font-family="Menlo, Consolas, monospace" font-size="13" font-weight="700">Alice-AI (Separate Endpoint / Node)</text>
+  <text x="530" y="572" fill="#e2e8f0" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="12">Reads &amp; writes Tube 1 only (with Alice cosign)</text>
+  <text x="530" y="592" fill="#fb7185" font-family="Menlo, Consolas, monospace" font-size="11">Fails decryption on Tube 0 &amp; Tube 2 raw frames</text>
+
+  <rect x="876" y="524" width="330" height="90" rx="8" fill="#0f172a" stroke="#a78bfa" stroke-width="1.5"/>
+  <text x="894" y="550" fill="#ddd6fe" font-family="Menlo, Consolas, monospace" font-size="13" font-weight="700">Bob-AI (Separate Endpoint / Node)</text>
+  <text x="894" y="572" fill="#e2e8f0" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-size="12">Reads &amp; writes Tube 2 only (with Bob cosign)</text>
+  <text x="894" y="592" fill="#fb7185" font-family="Menlo, Consolas, monospace" font-size="11">Fails decryption on Tube 0 &amp; Tube 1 raw frames</text>
+
+  <!-- Legend / Footer -->
+  <rect x="44" y="656" width="1192" height="42" rx="8" fill="#0f172a" stroke="#1e293b" stroke-width="1"/>
+  <circle cx="72" cy="677" r="6" fill="#34d399"/>
+  <text x="86" y="681" fill="#cbd5e1" font-family="Menlo, Consolas, monospace" font-size="11">Human Root (all tubes)</text>
+  <circle cx="272" cy="677" r="6" fill="#22d3ee"/>
+  <text x="286" y="681" fill="#cbd5e1" font-family="Menlo, Consolas, monospace" font-size="11">Admitted Tube (Cosigned)</text>
+  <circle cx="486" cy="677" r="6" fill="#a78bfa"/>
+  <text x="500" y="681" fill="#cbd5e1" font-family="Menlo, Consolas, monospace" font-size="11">Isolated Per-AI Tube</text>
+  <circle cx="678" cy="677" r="6" fill="#fb7185"/>
+  <text x="692" y="681" fill="#cbd5e1" font-family="Menlo, Consolas, monospace" font-size="11">No Key Material / Rejected Fail-Closed</text>
+  <text x="990" y="681" fill="#64748b" font-family="Menlo, Consolas, monospace" font-size="11">Mímir Draft v0.1 • Eldr Network</text>
+</svg>
