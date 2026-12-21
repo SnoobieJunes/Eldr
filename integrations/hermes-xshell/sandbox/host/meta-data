@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+instance-id: eldr-sandbox-01
+local-hostname: eldr-sandbox

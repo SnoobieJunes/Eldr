@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+name: eldr
+label: Eldr seat
+version: 0.1.0
+kind: standalone
+requires_hermes: ">=1.0.0"
+description: >
+  The owner's human seat in Eldr (post-quantum end-to-end encrypted messenger).
+  Registers the /eldr slash command only, with no LLM tools. Peer text is shown
+  to the owner with /eldr feed and is never sent to a model.

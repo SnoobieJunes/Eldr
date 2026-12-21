@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# User unit: install as ~/.config/systemd/user/eldr-llm-proxy.service, copy eldr_llm_proxy.py to
+# ~/eldr-llm-proxy/, then: systemctl --user daemon-reload && systemctl --user enable --now eldr-llm-proxy
+# %h is the home directory of the user that runs the unit.
+[Unit]
+Description=eldr-llm-proxy: credential-injecting proxy from the eldr-sandbox VM to the upstream LLM server
+After=network-online.target
+[Service]
+# Point the proxy at your LLM server (OpenAI-compatible, plain http) and set the model id.
+# The defaults are UPSTREAM=http://127.0.0.1:8000 and MODEL=local-model.
+# Environment=UPSTREAM=http://127.0.0.1:8000
+# Environment=MODEL=<MODEL_ID>
+ExecStart=/usr/bin/python3 -I %h/eldr-llm-proxy/eldr_llm_proxy.py
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadOnlyPaths=%h/eldr-llm-proxy %h/.config/eldr-llm-proxy
+MemoryMax=256M
+TasksMax=64
+LockPersonality=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
+UMask=0077
+[Install]
+WantedBy=default.target

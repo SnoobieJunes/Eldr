@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# xshell configuration for the embedded session daemon of the Eldr relay
+# agent. sybild passes this file to the daemon with its own settings.
+
+# The profile must match [model] in sybild.toml. The daemon sends
+# ELDR_PROXY_TOKEN only to an endpoint named by a profile with the same
+# provider, base_url and api_key_env.
+[models.upstream]
+provider = "openai"
+# Replace <MODEL_ID> with your model id (same value as sybild.toml).
+model = "<MODEL_ID>"
+base_url = "http://127.0.0.1:18899/v1"
+api_key_env = "ELDR_PROXY_TOKEN"
+context_tokens = 131072
+# The most tokens one reply may produce. Without it, the server's default can
+# be spent on reasoning and leave no reply.
+max_output_tokens = 4096
+
+[session_fabric]
+# The highest approval the daemon grants. "ask" is the least that lets the
+# three tools below run: under "off" the policy denies even always_allowed
+# calls, so "off" would deny project_list, project_read and session_status
+# alike. "auto" would run whatever the policy allows without asking.
+max_approval = "ask"
+
+# A closed policy: an `allowed` list, even an empty one, denies every tool
+# that is not in `always_allowed`. The agent has three read-only tools, and
+# nothing that writes: no memory, no shell.
+[session_fabric.approval_policy]
+always_allowed = ["project_list", "project_read", "session_status"]
+allowed = []
+denied = ["run_shell"]
+
+# Auditing is not enabled. It needs the xshell-auditd service installed and
+# running first, and with `required = true` every action is refused while the
+# service is absent. Once it runs, enable it with:
+#
+# [audit]
+# enabled = true
+# required = true
+# socket = "/var/lib/xshell-audit/audit.sock"
+# directory = "/var/lib/xshell-audit"

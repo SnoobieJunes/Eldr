@@ -1,0 +1,22 @@
+#!/bin/bash
+# SPDX-License-Identifier: AGPL-3.0-only
+# Idempotently pin/unpin the eldr relay in /etc/hosts.
+#   eldr-hosts locked     -> append /etc/eldr-agent/hosts.locked (removing any prior copy first)
+#   eldr-hosts provision  -> remove the eldr relay pin
+# Override the target with ELDR_HOSTS_FILE (used for dry runs). Everything else in the file is kept.
+set -eu
+MODE="${1:-}"
+SRC=/etc/eldr-agent/hosts.locked
+HOSTS="${ELDR_HOSTS_FILE:-/etc/hosts}"
+case "$MODE" in
+  locked|provision) ;;
+  *) echo "usage: $0 {locked|provision}" >&2; exit 2 ;;
+esac
+tmp=$(mktemp)
+trap 'rm -f "$tmp"' EXIT
+grep -vE '^# eldr: relay via QEMU guestfwd|^[[:space:]]*10\.0\.2\.101[[:space:]]+relay\.lerants\.com' "$HOSTS" > "$tmp" || true
+if [ "$MODE" = locked ]; then
+  cat "$SRC" >> "$tmp"
+fi
+cat "$tmp" > "$HOSTS"
+echo "eldr-hosts: $MODE applied to $HOSTS"

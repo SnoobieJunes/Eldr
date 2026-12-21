@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[Unit]
+Description=Loopback forward 127.0.0.1:18899 -> host LLM proxy (10.0.2.100:8080)
+[Service]
+ExecStart=/usr/bin/socat TCP-LISTEN:18899,bind=127.0.0.1,reuseaddr,fork TCP:10.0.2.100:8080
+Restart=always
+RestartSec=3
+DynamicUser=yes
+NoNewPrivileges=yes
+[Install]
+WantedBy=multi-user.target

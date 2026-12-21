@@ -1,0 +1,395 @@
+#!/usr/bin/env python3
+"""Fake eldr-chat for the eldr plugin tests. Mimics the --json output shapes of
+Packages/EldrLinux/Sources/eldr-chat/main.swift as far as the plugin uses them.
+
+It is NOT cryptography. It keeps simple state in <state>/fake-state.json and:
+  * refuses to run unless ELDR_CHAT_PASSPHRASE_FILE names a readable, non-empty file;
+  * checks that the passphrase file matches the fingerprint stored at init;
+  * appends every argv it receives to <state>/fake-argv.log (argv only, never env values);
+  * reads failure injection from <state>/fake-control.json (the plugin's env is minimal,
+    so the tests cannot pass FAKE_* variables through):
+      {"fail_on": "<verb>", "echo_secret": true}   fail that verb; echo the passphrase to stderr
+      {"hold": true}                                 `listen` waits for SIGTERM, then exits 0
+      {"listen_exit": 3}                             `listen` exits with that code after events
+  * `listen` prints the lines of <state>/fake-events.jsonl, if present, as events.
+"""
+
+import hashlib
+import json
+import os
+import secrets
+import signal
+import sys
+import time
+
+BECH32 = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+GLOBAL_VALUE_FLAGS = {"--state", "--relay"}
+OPTION_VALUE_FLAGS = {"--name", "--days", "--label", "--expect-identity", "--outbox", "--inbox",
+                      "--last", "--notify", "--loop-guard"}
+GROUP_VERBS = {"group", "thread", "contact", "keystore", "buzz", "ai-config", "ai-add", "town-grant"}
+
+
+class Fail(Exception):
+    def __init__(self, msg, code=1):
+        Exception.__init__(self, msg)
+        self.code = code
+
+
+def out(obj):
+    sys.stdout.write(json.dumps(obj, sort_keys=True) + "\n")
+    sys.stdout.flush()
+
+
+def load_state(path):
+    with open(path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def save_state(path, state):
+    tmp = path + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(state, f, sort_keys=True)
+    os.replace(tmp, path)
+
+
+def npub_from_hex(hexid):
+    digits = hashlib.sha256(("npub:" + hexid).encode()).hexdigest()
+    return "npub1" + "".join(BECH32[int(c, 16) % 32] for c in digits[:58])
+
+
+def take_options(args):
+    opts = {}
+    rest = []
+    i = 0
+    while i < len(args):
+        if args[i] in OPTION_VALUE_FLAGS:
+            if i + 1 >= len(args):
+                raise Fail("%s needs a value" % args[i])
+            opts[args[i]] = args[i + 1]
+            i += 2
+        else:
+            rest.append(args[i])
+            i += 1
+    return opts, rest
+
+
+def resolve_contact(state, who):
+    for name, c in state["contacts"].items():
+        if name == who or c["identity"] == who or c["npub"] == who:
+            return name, c
+    raise Fail("no contact matches '%s'" % who)
+
+
+def require_init(state):
+    if not state.get("initialized"):
+        raise Fail("not initialized; run init first")
+
+
+def passphrase_or_die():
+    path = os.environ.get("ELDR_CHAT_PASSPHRASE_FILE", "")
+    if not path:
+        raise Fail("ELDR_CHAT_PASSPHRASE_FILE is not set")
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            secret = f.read().strip()
+    except OSError:
+        raise Fail("cannot read the passphrase file")
+    if not secret:
+        raise Fail("the passphrase file is empty")
+    return secret
+
+
+def cmd_init(state, opts, rest, state_dir):
+    if state.get("initialized"):
+        raise Fail("already initialized")
+    identity = secrets.token_hex(32)
+    npub = npub_from_hex(identity)
+    link = "pqrc:add?npub=%s&relay=wss://relay.example" % npub
+    state.update({
+        "initialized": True, "identity": identity, "npub": npub, "link": link,
+        "displayName": None, "relays": ["wss://relay.example"], "contacts": {}, "invites": [],
+        "groups": {}, "threads": {}, "sponsorships": [],
+    })
+    out({"type": "init", "identity": identity, "npub": npub, "link": link,
+         "announced": "--no-announce" not in rest})
+
+
+def cmd_settings(state, opts, rest, state_dir):
+    require_init(state)
+    if "--name" in opts:
+        state["displayName"] = opts["--name"]
+    out({"type": "settings", "displayName": state["displayName"], "loopGuard": 12,
+         "relays": state["relays"]})
+
+
+def cmd_whoami(state, opts, rest, state_dir):
+    require_init(state)
+    out({"type": "whoami", "identity": state["identity"], "npub": state["npub"],
+         "nostr": state["identity"], "link": state["link"], "relays": state["relays"]})
+
+
+def cmd_add(state, opts, rest, state_dir):
+    require_init(state)
+    if not rest:
+        raise Fail("add needs a link, npub or hex")
+    target = rest[0]
+    if target.startswith("pqrc:"):
+        query = target.split("?", 1)[1] if "?" in target else ""
+        npub = dict(p.split("=", 1) for p in query.split("&") if "=" in p).get("npub", "")
+        if not npub.startswith("npub1"):
+            raise Fail("bad pairing link")
+    elif target.startswith("npub1"):
+        npub = target
+    elif len(target) == 64 and all(c in "0123456789abcdef" for c in target):
+        npub = npub_from_hex(target)
+    else:
+        raise Fail("not a pairing link, npub or hex")
+    identity = hashlib.sha256(("contact:" + npub).encode()).hexdigest()
+    expect = opts.get("--expect-identity")
+    if expect and expect != identity:
+        raise Fail("identity does not match --expect-identity")
+    name = opts.get("--name") or ("contact-" + identity[:6])
+    if name in state["contacts"]:
+        raise Fail("a contact named %s already exists" % name)
+    state["contacts"][name] = {"identity": identity, "npub": npub}
+    out({"type": "contact", "name": name, "identity": identity, "npub": npub})
+
+
+def cmd_contacts(state, opts, rest, state_dir):
+    require_init(state)
+    items = [{"name": n, "identity": c["identity"], "npub": c["npub"], "session": True,
+              "verified": False, "blocked": False, "pinned": False}
+             for n, c in sorted(state["contacts"].items())]
+    out({"type": "contacts", "contacts": items})
+
+
+def cmd_contact(state, opts, rest, state_dir):
+    require_init(state)
+    if len(rest) < 2:
+        raise Fail("contact rename|safety|... <contact>")
+    sub, who = rest[0], rest[1]
+    if sub != "safety":
+        raise Fail("fake eldr-chat only implements contact safety")
+    name, c = resolve_contact(state, who)
+    digest = hashlib.sha256((state["identity"] + c["identity"]).encode()).hexdigest()[:20]
+    code = " ".join(digest[i:i + 5] for i in range(0, 20, 5))
+    out({"type": "safety", "code": code})
+
+
+def cmd_sponsor(state, opts, rest, state_dir):
+    require_init(state)
+    if not rest:
+        raise Fail("sponsor <contact> [--days N] [--label NAME]")
+    name, c = resolve_contact(state, rest[0])
+    days = int(opts.get("--days", "7"))
+    sp = {"id": secrets.token_hex(16), "agent": c["identity"], "label": opts.get("--label"),
+          "activeUntil": int(time.time()) + days * 86400, "revokedAt": None}
+    state["sponsorships"].append(sp)
+    out({"type": "sponsored", "id": sp["id"], "agent": sp["agent"], "activeUntil": sp["activeUntil"]})
+
+
+def cmd_revoke(state, opts, rest, state_dir):
+    require_init(state)
+    if not rest:
+        raise Fail("revoke <sponsorship-id|contact>")
+    target = rest[0]
+    agents = set()
+    for n, c in state["contacts"].items():
+        if n == target or c["identity"] == target:
+            agents.add(c["identity"])
+    ids = []
+    for sp in state["sponsorships"]:
+        if sp["revokedAt"] is None and (sp["id"] == target or sp["agent"] in agents):
+            sp["revokedAt"] = int(time.time())
+            ids.append(sp["id"])
+    if not ids:
+        raise Fail("no active sponsorship matches '%s'" % target)
+    out({"type": "revoked", "ids": ids})
+
+
+def cmd_sponsorships(state, opts, rest, state_dir):
+    require_init(state)
+    out({"type": "sponsorships", "agentMode": False, "owner": None, "mine": None,
+         "issued": [{"id": s["id"], "agent": s["agent"], "activeUntil": s["activeUntil"],
+                     "revokedAt": s["revokedAt"]} for s in state["sponsorships"]]})
+
+
+def cmd_group(state, opts, rest, state_dir):
+    require_init(state)
+    if not rest:
+        raise Fail("group create|invites|accept ...")
+    sub, args = rest[0], rest[1:]
+    if sub == "create":
+        if len(args) < 2:
+            raise Fail("group create <name> <contact...>")
+        name, members = args[0], []
+        for who in args[1:]:
+            _, c = resolve_contact(state, who)
+            members.append(c["identity"])
+        gid = secrets.token_hex(16)
+        state["groups"][gid] = {"groupID": gid, "name": name, "members": members,
+                                "assertedBy": state["identity"], "revision": 1}
+        out({"type": "group", "groupID": gid, "name": name, "members": members,
+             "reached": len(members)})
+    elif sub == "invites":
+        out({"type": "group-invites", "invites": state["invites"]})
+    elif sub == "accept":
+        if not args:
+            raise Fail("group accept <group>")
+        for inv in list(state["invites"]):
+            if inv["groupID"].startswith(args[0]) or inv["name"] == args[0]:
+                state["invites"].remove(inv)
+                state["groups"][inv["groupID"]] = inv
+                out({"type": "group", "groupID": inv["groupID"], "accepted": True})
+                return
+        raise Fail("no pending group invite matches '%s'" % args[0])
+    else:
+        raise Fail("unsupported group subcommand %s" % sub)
+
+
+def cmd_threads(state, opts, rest, state_dir):
+    require_init(state)
+    for tid, t in sorted(state["threads"].items()):
+        out({"type": "thread", "threadID": tid, "conversation": t["conversation"], "title": t["title"]})
+
+
+def cmd_thread(state, opts, rest, state_dir):
+    require_init(state)
+    if not rest:
+        raise Fail("thread create|guard ...")
+    sub, args = rest[0], rest[1:]
+    if sub == "create":
+        if len(args) < 2:
+            raise Fail("thread create <conv> <title...>")
+        conv = args[0]
+        if conv not in state["groups"]:
+            raise Fail("no conversation matches '%s'" % conv)
+        tid = secrets.token_hex(16)
+        title = " ".join(args[1:])
+        state["threads"][tid] = {"conversation": conv, "title": title, "guard": None}
+        out({"type": "thread", "threadID": tid, "title": title})
+    elif sub == "guard":
+        if len(args) != 2:
+            raise Fail("thread guard <thread> N|default")
+        if args[0] not in state["threads"]:
+            raise Fail("no thread matches '%s'" % args[0])
+        state["threads"][args[0]]["guard"] = args[1]
+        out({"type": "threadGuard", "limit": args[1]})
+    else:
+        raise Fail("unsupported thread subcommand %s" % sub)
+
+
+def cmd_listen(state, opts, rest, state_dir, control):
+    require_init(state)
+    out({"type": "listening", "identity": state["identity"], "relay": "wss://relay.example"})
+    events_path = os.path.join(state_dir, "fake-events.jsonl")
+    if os.path.exists(events_path):
+        with open(events_path, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line:
+                    sys.stdout.write(line + "\n")
+        sys.stdout.flush()
+    if control.get("hold"):
+        log = os.path.join(state_dir, "fake-listen.log")
+
+        def on_term(signum, frame):
+            with open(log, "a", encoding="utf-8") as f:
+                f.write("terminated\n")
+            sys.exit(0)
+
+        signal.signal(signal.SIGTERM, on_term)
+        while True:
+            time.sleep(0.05)
+    if "listen_exit" in control:
+        sys.exit(int(control["listen_exit"]))
+
+
+def main(argv):
+    if not os.environ.get("ELDR_CHAT_PASSPHRASE_FILE"):
+        sys.stdout.write(json.dumps({"type": "error", "error": "no passphrase configured"}) + "\n")
+        return 1
+    try:
+        secret = passphrase_or_die()
+    except Fail as exc:
+        sys.stdout.write(json.dumps({"type": "error", "error": str(exc)}) + "\n")
+        return 1
+
+    # Global flags come first: --json, --state DIR, --relay URL (any order).
+    args = list(argv)
+    state_dir = None
+    while args and (args[0] == "--json" or args[0] in GLOBAL_VALUE_FLAGS):
+        flag = args.pop(0)
+        if flag == "--json":
+            continue
+        if not args:
+            sys.stderr.write("fake-eldr-chat: %s needs a value\n" % flag)
+            return 2
+        value = args.pop(0)
+        if flag == "--state":
+            state_dir = value
+    if state_dir is None or not args:
+        sys.stderr.write("fake-eldr-chat: usage: --json --state DIR <command> ...\n")
+        return 2
+    os.makedirs(state_dir, mode=0o700, exist_ok=True)
+    os.chmod(state_dir, 0o700)
+
+    # Record argv. Argv only: never the environment, never the passphrase.
+    with open(os.path.join(state_dir, "fake-argv.log"), "a", encoding="utf-8") as f:
+        f.write(json.dumps({"argv": list(argv), "ts": time.time()}) + "\n")
+
+    control = {}
+    control_path = os.path.join(state_dir, "fake-control.json")
+    if os.path.exists(control_path):
+        with open(control_path, "r", encoding="utf-8") as f:
+            control = json.load(f)
+
+    cmd = args[0]
+    verb = " ".join(args[:2]) if cmd in GROUP_VERBS and len(args) > 1 else cmd
+    if control.get("fail_on") and control["fail_on"] in (cmd, verb):
+        msg = "injected failure for %s" % verb
+        if control.get("echo_secret"):
+            sys.stderr.write("%s; passphrase was %s\n" % (msg, secret))
+        sys.stdout.write(json.dumps({"type": "error", "error": msg}) + "\n")
+        return 1
+
+    fingerprint = hashlib.sha256(secret.encode()).hexdigest()[:16]
+    state_path = os.path.join(state_dir, "fake-state.json")
+    if os.path.exists(state_path):
+        state = load_state(state_path)
+    else:
+        state = {}
+    if state.get("initialized") and state.get("fingerprint") != fingerprint:
+        sys.stdout.write(json.dumps({"type": "error", "error": "wrong passphrase"}) + "\n")
+        return 1
+    if not state.get("initialized") and cmd != "init":
+        sys.stdout.write(json.dumps({"type": "error", "error": "not initialized; run init first"}) + "\n")
+        return 1
+    state["fingerprint"] = fingerprint
+
+    handlers = {
+        "init": cmd_init, "settings": cmd_settings, "whoami": cmd_whoami, "add": cmd_add,
+        "contacts": cmd_contacts, "contact": cmd_contact, "sponsor": cmd_sponsor,
+        "revoke": cmd_revoke, "sponsorships": cmd_sponsorships, "group": cmd_group,
+        "threads": cmd_threads, "thread": cmd_thread,
+    }
+    try:
+        opts, positional = take_options(args)
+        positional = positional[1:]  # drop the command word
+        if cmd == "listen":
+            cmd_listen(state, opts, positional, state_dir, control)
+        elif cmd in handlers:
+            handlers[cmd](state, opts, positional, state_dir)
+        else:
+            raise Fail("fake eldr-chat does not implement '%s'" % cmd)
+    except Fail as exc:
+        sys.stdout.write(json.dumps({"type": "error", "error": str(exc)}) + "\n")
+        return exc.code
+    if state.get("initialized"):
+        save_state(state_path, state)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
