@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
 """Fake eldr-chat for the eldr plugin tests. Mimics the --json output shapes of
 Packages/EldrLinux/Sources/eldr-chat/main.swift as far as the plugin uses them.
 
@@ -162,6 +163,21 @@ def cmd_contacts(state, opts, rest, state_dir):
               "verified": False, "blocked": False, "pinned": False}
              for n, c in sorted(state["contacts"].items())]
     out({"type": "contacts", "contacts": items})
+
+
+def cmd_accept(state, opts, rest, state_dir):
+    require_init(state)
+    if not rest:
+        raise Fail("accept <npub|prefix>")
+    target = rest[0]
+    if not target.startswith("npub1"):
+        raise Fail("accept needs an npub")
+    identity = hashlib.sha256(("contact:" + target).encode()).hexdigest()
+    name = opts.get("--name") or ("contact-" + identity[:6])
+    if name in state["contacts"]:
+        raise Fail("a contact named %s already exists" % name)
+    state["contacts"][name] = {"identity": identity, "npub": target}
+    out({"type": "accepted", "identity": identity})
 
 
 def cmd_contact(state, opts, rest, state_dir):
@@ -370,6 +386,7 @@ def main(argv):
 
     handlers = {
         "init": cmd_init, "settings": cmd_settings, "whoami": cmd_whoami, "add": cmd_add,
+        "accept": cmd_accept,
         "contacts": cmd_contacts, "contact": cmd_contact, "sponsor": cmd_sponsor,
         "revoke": cmd_revoke, "sponsorships": cmd_sponsorships, "group": cmd_group,
         "threads": cmd_threads, "thread": cmd_thread,

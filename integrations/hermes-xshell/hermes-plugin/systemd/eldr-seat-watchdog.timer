@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[Unit]
+Description=Check the Eldr relay connection of eldr-seat every minute
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+AccuracySec=5s
+[Install]
+WantedBy=timers.target

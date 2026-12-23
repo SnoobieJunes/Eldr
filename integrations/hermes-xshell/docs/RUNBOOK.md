@@ -3,7 +3,11 @@
 
 *Written by Claude Haiku 5.5 (build agent), reviewed and corrected by Claude Opus 5.5 (architect), Claude Code session <https://claude.ai/code/session_01T1qhiaHm86jveTLf5GDB2p>, for Garrett Kinsman, 2026-12-20.*
 
+*Updated by Claude Opus 5.6 (architect, same session), 2026-12-23.*
+
 This guide sets up one human seat (a Hermes Agent plugin), one AI account on Eldr that runs in an isolated VM, and the host services around them. Every host-specific value is a placeholder. Replace them as you go.
+
+The sections are grouped by machine. **Do sections 6.0 and 6.1 before section 5**, because the guest's config needs the owner's identity. The full order, with a check for each step, is in `AGENTS.md` §5.
 
 | Placeholder | Meaning |
 |---|---|
@@ -254,6 +258,8 @@ $S 'curl -s -o /dev/null -w "%{http_code}\n" -m 10 --resolve relay.lerants.com:4
 
 Those results show the design works: no internet, no LAN, no host, the proxy reachable only through its guest forward, and the relay reachable by IP with TLS verified. The relay check uses `--resolve` because the guest has no DNS for the relay (section 5.4 pins it).
 
+Section 5 installs packages and builds, so go back to provision mode for it: `echo provision > $D/mode && sudo systemctl restart eldr-sandbox`.
+
 ## 5. Guest: the relay agent
 
 Everything in this section runs in the guest. Connect with `~/eldr-sandbox/ssh.sh`. The sudo user is `eldr`.
@@ -356,7 +362,7 @@ Fill in this deployment's values once, then render the examples with them and in
 ```sh
 OWNER_NAME='Your Name'                 # the owner's display name
 USER_ID='yourname'                     # the owner's sybild user name: lower case, a-z 0-9 _ -
-AGENT_NAME='your-agent'                # the agent's display name (as set with EC settings)
+AGENT_NAME='your-agent'                # the agent's display name (as set with EC settings; letters, digits, - and _ only)
 MODEL_ID='your-model-id'               # the model id your LLM server serves
 OWNER_HEX='<OWNER_IDENTITY_HEX>'       # 64 hex characters, from /eldr setup
 RELAY='wss://your-relay-host'          # your Eldr relay
@@ -387,6 +393,16 @@ sudo -u eldr-agent sybild check --config /etc/eldr-agent/sybild.toml; echo CHECK
 
 Expect `SOUL.md: found`, `IDENTITY.md: found`, `AGENTS.md: found`, `project folder: /srv/eldr-project (found)`, `users: 1`, and `CHECK-RC=0`.
 
+### 5.7 Relay watchdog
+
+`eldr-chat` can lose its relay connection and stay up without it. A one-minute timer restarts the agent after two misses in a row, at most once every 10 minutes. It leaves a stopped unit alone.
+
+```sh
+sudo install -m 755 <REPO>/hermes-plugin/bin/eldr-relay-watchdog /usr/local/bin/eldr-relay-watchdog
+sudo install -m 644 <REPO>/sandbox/guest/eldr-relay-watchdog.service <REPO>/sandbox/guest/eldr-relay-watchdog.timer /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now eldr-relay-watchdog.timer
+```
+
 ## 6. Pairing: seat, agent and a group
 
 ### 6.0 Install the seat (Hermes VM)
@@ -396,19 +412,25 @@ mkdir -p ~/.hermes/plugins && cp -r <REPO>/hermes-plugin/eldr ~/.hermes/plugins/
 install -D -m 700 <REPO>/hermes-plugin/bin/eldr-seat-listen ~/.hermes/eldr/bin/eldr-seat-listen
 install -m 700 <REPO>/hermes-plugin/tools/eldrcmd.py ~/.hermes/eldr/bin/eldrcmd.py
 install -d -m 700 ~/.hermes/eldr ~/.hermes/eldr/bin ~/.hermes/eldr/outbox
-install -m 644 <REPO>/hermes-plugin/systemd/eldr-seat.service ~/.config/systemd/user/
+install -m 700 <REPO>/hermes-plugin/bin/eldr-relay-watchdog ~/.hermes/eldr/bin/eldr-relay-watchdog
+install -D -m 700 <REPO>/hermes-plugin/bin/eldr_notify.py ~/.hermes/scripts/eldr_notify.py
+mkdir -p ~/.config/systemd/user
+install -m 644 <REPO>/hermes-plugin/systemd/eldr-seat* ~/.config/systemd/user/
 systemctl --user daemon-reload
+systemctl --user enable --now eldr-seat-watchdog.timer
 # eldr-chat (section 2), for this user:
 install -D -m 755 <your-eldr-chat-build> ~/.local/bin/eldr-chat
 ```
 
-Check the plugin's tests (the listener test needs the staged copy, because the plugin dir here has no `bin/`):
+Check the plugin's tests (the installed scripts are in other folders than in the repo, so name them):
 
 ```sh
-cd ~/.hermes/plugins/eldr && ELDR_SEAT_LISTENER=$HOME/.hermes/eldr/bin/eldr-seat-listen python3 -B -m unittest discover -s tests -p 'test_*.py'
+cd ~/.hermes/plugins/eldr && ELDR_SEAT_LISTENER=$HOME/.hermes/eldr/bin/eldr-seat-listen ELDR_NOTIFY=$HOME/.hermes/scripts/eldr_notify.py python3 -B -m unittest discover -s tests -p 'test_*.py'
 ```
 
-Expect `OK` and 40 tests run. Then enable the plugin in `~/.hermes/config.yaml`, under `plugins: enabled:`, add `- eldr`. Restart the Hermes gateway service (its unit name depends on your install).
+Expect `OK` and 112 tests run. Then enable the plugin in `~/.hermes/config.yaml`, under `plugins: enabled:`, add `- eldr`. Restart the Hermes gateway service (its unit name depends on your install).
+
+For alerts about requests and invites, create a Hermes cron job named `eldr-message-alert` that runs `eldr_notify.py` every 2 minutes (`*/2 * * * *`) in no-agent mode, delivered to the owner's chat (`hermes cron create --help`). It prints nothing when there is nothing new, and accepts nobody unless section 6.7 is changed.
 
 ### 6.1 Create the seat
 
@@ -489,6 +511,39 @@ allowed_threads = ["<THREAD_ID>"]
 
 Check it with `sudo -u eldr-agent sybild check --config /etc/eldr-agent/sybild.toml`. An empty list admits messages from any thread, so skip this step only if you accept that.
 
+### 6.7 Who may write: accept, decline, block
+
+`AGENTS.md` §6 lists every gate and its default. These are the commands.
+
+**The seat.** A stranger's message waits as a request until the owner accepts it. The alert gives the line to send:
+
+```
+/eldr approve <npub> --name <CONTACT_NAME>
+```
+
+`/eldr` has no command to refuse or block, so use `eldr-chat` with the listener paused:
+
+```sh
+SEAT() { ELDR_CHAT_PASSPHRASE_FILE=$HOME/.hermes/eldr/seat.passphrase $HOME/.local/bin/eldr-chat --json --state $HOME/.hermes/eldr/seat "$@"; }
+systemctl --user stop eldr-seat
+SEAT requests                          # who is waiting
+SEAT decline <NPUB>                    # refuse a request
+SEAT contact block <CONTACT_NAME>      # drop a contact's messages (they aren't told); undo with unblock
+systemctl --user start eldr-seat
+```
+
+**Accept everyone (not recommended).** Any stranger can then put text in front of the owner. Set the variable on the Hermes gateway unit, which runs the cron job, and restart it:
+
+```sh
+systemctl --user edit <HERMES_GATEWAY_UNIT>      # add:  [Service]
+                                                 #       Environment=ELDR_AUTO_APPROVE=1
+systemctl --user restart <HERMES_GATEWAY_UNIT>
+```
+
+To go back, delete the line and restart. People accepted meanwhile stay contacts, named `peer-` plus the end of their npub. Block the ones you don't want.
+
+**The agent.** It never accepts anyone by itself, and it ignores 1:1 messages from everyone but the owner. People reach it only through a thread in `allowed_threads`. To add or remove a thread, edit that line (section 6.6), run `sybild check`, and restart `eldr-relay-agent`. Keep at least one id in the list: an empty list admits every thread.
+
 ## 7. Lock and start
 
 Lock the VM network and start the agent services:
@@ -547,6 +602,10 @@ Seat commands (`/eldr`):
 | `card` | print the card to paste to a contact |
 | `add <card\|link\|npub> [--name n]` | add a contact and print safety codes |
 | `thread <title> [member ...]` | group and thread in one step (see section 6.5 for when not to use it) |
+| `approve <npub> --name <who>` | accept a stranger's request and print the safety code |
+| `send <name\|npub> <message>` | message a contact and open the chat for them |
+| `open`, `close`, `here`, `channels`, `name` | manage the app chats, one per Eldr conversation (plugin README) |
+| `auto [<thread>] off\|decide\|always` | when the agent answers in a thread |
 | `invites`, `accept <group>` | list and accept group invites; `accept` selects the group's only thread |
 | `use-thread <thread-id>` | choose the thread to post to |
 | `say <text>`, `task <text>` | post as the owner, or as `@<agent> <text>` |
@@ -575,11 +634,22 @@ Logs:
 | forward | `sudo journalctl -u eldr-model-fwd` in the guest |
 | VM | `$D/console.log` on the host |
 
-Revert to provision mode (for updates) with `echo provision > $D/mode && sudo systemctl restart eldr-sandbox`. Stop the VM with `sudo systemctl stop eldr-sandbox`.
+To update the VM, go back to provision mode. Disable the agent first: it is enabled at boot, and would otherwise start on the open network.
+
+```sh
+~/eldr-sandbox/ssh.sh 'sudo systemctl disable --now eldr-relay-agent && sudo /usr/local/sbin/eldr-hosts provision'
+echo provision > $D/mode && sudo systemctl restart eldr-sandbox
+# ... update ...
+echo locked > $D/mode && sudo systemctl restart eldr-sandbox
+~/eldr-sandbox/ssh.sh 'sudo /usr/local/sbin/eldr-hosts locked && sudo systemctl enable --now eldr-relay-agent'
+```
+
+Then repeat the checks in sections 4.6 and 7. Stop the VM with `sudo systemctl stop eldr-sandbox`.
 
 ## 10. Known issues
 
 - **eldr-gtk type-check failure.** On Swift 6.2.4 (Linux, x86_64 and aarch64), `Sources/eldr-gtk/main.swift:361` does not type-check in reasonable time, so `swift test` in `Packages/EldrLinux` does not build and no test runs. `eldr-chat` builds. Fix upstream (split the long string expression) or use a newer toolchain.
+- **`eldr-chat` can lose the relay and not reconnect.** systemd still reports `active`. The watchdogs (sections 5.7 and 6.0) restart it. By hand: `ss -Htn state established dst 10.0.2.101:443` in the guest should print a connection.
 - **`tests/upgrade.rs` times out on Linux.** `conversations_carry_on_from_an_older_build` fails with `no reply: Timeout` after 30 s in a Linux x86_64 release build. It also fails on the unpatched base commit `7305500`, so it is not caused by these patches. It passes in the macOS debug build. The deployment starts from fresh state, so the upgrade path is not exercised.
 - **XShell turn limits.** The per-turn limits are still at the defaults of the upstream code, which are generous. Tighten them before you expose the agent to more than one trusted sender.
 - **Auditing is off.** `[audit]` in `xshell.toml` is commented out. It needs the `xshell-auditd` service running first, and with `required = true` every action is refused while it is absent.

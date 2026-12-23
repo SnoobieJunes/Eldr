@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[Unit]
+Description=Restart eldr-seat if it lost its Eldr relay connection
+[Service]
+Type=oneshot
+RuntimeDirectory=eldr-relay-watchdog
+RuntimeDirectoryPreserve=yes
+ExecStart=%h/.hermes/eldr/bin/eldr-relay-watchdog eldr-seat --user

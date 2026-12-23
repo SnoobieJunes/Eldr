@@ -1,6 +1,6 @@
 # xshell-gateway: Eldr transport (patches)
 
-One patch that adds an Eldr transport to `sybild`, the gateway in
+Two patches that add an Eldr transport to `sybild`, the gateway in
 [xshell-gateway](https://github.com/rdevaul/xshell-gateway). With them, the assistant
 answers in Eldr threads through `eldr-chat`, and it gets a read-only `project` tool group.
 
@@ -17,6 +17,11 @@ answers in Eldr threads through `eldr-chat`, and it gets a read-only `project` t
     `project_list`, `project_read` and `session_status`, under a closed approval policy;
   - tests (`tests/eldr.rs` plus unit tests).
   It also pins the xshell dependencies to rev 51fa9487 in `Cargo.lock`.
+- `0002-Add-per-thread-reply-modes-set-by-the-owner.patch`, on top of 0001: reply modes
+  (`src/eldr/modes.rs`). In a 1:1 chat the owner sends `/mode <thread-id> off|decide|always`. `off`
+  admits only the owner's messages that tag the agent, `decide` (the default) lets the model answer
+  or stay silent, and `always` tells it to answer. The mode is applied before any model turn, and
+  survives a restart. `/mode` from anyone else has no effect.
 
 ## What the transport does
 
@@ -41,7 +46,7 @@ cargo test --no-fail-fast 2>&1 | grep "test result"
 
 `rust-toolchain.toml` pins Rust 1.98.0. Install it with rustup, which builds with that pin.
 
-Checked on this base: `git am` applies the patch with no conflict; `cargo fmt --check` and `cargo clippy --all-targets` are clean; 112 lib tests plus the integration tests pass. On macOS (debug build,
+Checked on this base: `git am` applies both patches with no conflict; `cargo fmt --check` and `cargo clippy --all-targets` are clean; 135 lib tests plus the integration tests pass. On macOS (debug build,
 cargo 1.100.0 from Homebrew, no rustup) all unit and integration tests pass, including
 `tests/upgrade.rs`. On a Linux x86_64 VM (release build, Rust 1.98.0) `tests/upgrade.rs`
 `conversations_carry_on_from_an_older_build` times out after 30 s. That happens on the unpatched

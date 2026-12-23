@@ -270,6 +270,49 @@ class CardAndContactTests(SeatTestCase):
         self.assertEqual(len(self.chat_calls()), before)
 
 
+class ApproveTests(SeatTestCase):
+    def test_approve_registers_contact_and_shows_safety_code(self):
+        self.setup_seat()
+        out = self.cmd("approve " + AGENT_NPUB + " --name dana")
+        self.assertIn("Approved dana", out)
+        self.assertIn("Safety code for dana:", out)
+        self.assertIn("dana", self.fake_state()["contacts"])
+        cfg = self.config()
+        self.assertEqual([c["name"] for c in cfg["contacts"]], ["dana"])
+        self.assertEqual(cfg["contacts"][0]["npub"], AGENT_NPUB)
+        self.assertEqual(cfg["contacts"][0]["kind"], "human")
+
+    def test_approve_pauses_and_restores_the_listener(self):
+        self.setup_seat()
+        self.set_unit("active")
+        if os.path.exists(self.sys_log):
+            os.remove(self.sys_log)  # only the calls made by approve
+        out = self.cmd("approve " + AGENT_NPUB + " --name dana")
+        self.assertIn("Approved dana", out)
+        verbs = [c["argv"][1:] for c in self.systemctl_calls()]
+        self.assertEqual(verbs, [["is-active", "eldr-seat"], ["stop", "eldr-seat"],
+                                 ["start", "eldr-seat"]])
+        self.assertEqual(self.unit_state_value(), "active")
+        accept = [c for ts, c in self.chat_calls() if c and c[0] == "accept"]
+        self.assertEqual(accept, [[ "accept", AGENT_NPUB, "--name", "dana"]])
+
+    def test_approve_requires_a_name(self):
+        self.setup_seat()
+        before = len(self.chat_calls())
+        out = self.cmd("approve " + AGENT_NPUB)
+        self.assertIn("eldr:", out)
+        self.assertEqual(len(self.chat_calls()), before)
+
+    def test_approve_rejects_things_that_are_not_npubs(self):
+        self.setup_seat()
+        before = len(self.chat_calls())
+        for bad in ["not-a-link", "--name dana"]:
+            out = self.cmd("approve %s --name dana" % bad if bad != "--name dana"
+                           else "approve --name dana")
+            self.assertIn("eldr:", out)
+        self.assertEqual(len(self.chat_calls()), before)
+
+
 class ThreadTests(SeatTestCase):
     def test_thread_refuses_words_that_would_read_as_flags(self):
         self.setup_seat()
@@ -531,18 +574,22 @@ class SecretHygieneTests(SeatTestCase):
 
 
 class NoLlmToolsTests(unittest.TestCase):
-    def test_register_adds_only_the_slash_command(self):
+    def test_register_adds_the_slash_command_and_two_hooks_and_no_tools(self):
         import importlib
         plugin = importlib.import_module("eldr_seat")
 
         class Ctx:
             def __init__(self):
                 self.commands = []
+                self.hooks = []
 
             def register_command(self, name, handler, description="", args_hint=""):
                 self.commands.append((name, handler, description))
 
-            def __getattr__(self, attr):  # any other registration is a failure
+            def register_hook(self, name, callback, **kwargs):
+                self.hooks.append((name, callback))
+
+            def __getattr__(self, attr):  # any other registration (a tool, a model hook) is a failure
                 if attr.startswith("register") or attr.startswith("dispatch"):
                     raise AssertionError("eldr must not call ctx.%s" % attr)
                 raise AttributeError(attr)
@@ -552,6 +599,8 @@ class NoLlmToolsTests(unittest.TestCase):
             plugin.register(ctx)
         self.assertEqual([c[0] for c in ctx.commands], ["eldr"])
         self.assertTrue(callable(ctx.commands[0][1]))
+        # The only hook is pre_llm_call, which blocks app-chat turns bound to Eldr (channels.py).
+        self.assertEqual([h[0] for h in ctx.hooks], ["pre_llm_call", "transform_tool_result"])
 
 
 if __name__ == "__main__":

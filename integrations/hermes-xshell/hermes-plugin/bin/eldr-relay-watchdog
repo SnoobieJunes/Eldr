@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+# eldr-relay-watchdog UNIT [--user]: restart UNIT if its eldr-chat lost the relay connection.
+# eldr-chat can lose the relay and never reconnect while systemd still reports "active".
+# Run by a 1-minute timer. Acts after 2 misses in a row, at most once per 10 minutes.
+# A stopped unit is left alone: the /eldr commands pause the listener on purpose.
+set -uo pipefail
+unit="$1"; sc=(systemctl ${2:+"$2"})
+state="${RUNTIME_DIRECTORY:?}"
+
+[ "$("${sc[@]}" is-active "$unit")" = active ] || { rm -f "$state/misses"; exit 0; }
+
+cg=$("${sc[@]}" show -P ControlGroup "$unit")
+socks=$(ss -Htnp state established dport = :443)
+for pid in $(cat "/sys/fs/cgroup$cg/cgroup.procs"); do
+  if grep -q "pid=$pid," <<<"$socks"; then rm -f "$state/misses"; exit 0; fi
+done
+
+misses=$(( $(cat "$state/misses" 2>/dev/null || echo 0) + 1 ))
+echo "$misses" > "$state/misses"
+echo "$unit has no relay connection (miss $misses)"
+[ "$misses" -ge 2 ] || exit 0
+now=$(date +%s); last=$(cat "$state/last" 2>/dev/null || echo 0)
+[ $((now - last)) -ge 600 ] || { echo "restarted less than 10 minutes ago, waiting"; exit 0; }
+echo "$now" > "$state/last"; rm -f "$state/misses"
+echo "restarting $unit"
+"${sc[@]}" restart "$unit"

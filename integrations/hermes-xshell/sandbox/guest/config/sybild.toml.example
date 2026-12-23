@@ -39,6 +39,9 @@ relay = "wss://relay.lerants.com"
 outbox_directory = "/var/lib/eldr-agent/outbox"
 owner_identity = "REPLACE_WITH_OWNER_IDENTITY_HEX"
 owner_name = "<OWNER_NAME>"
+# The @name that reaches the agent in a thread whose reply mode is off. Letters,
+# digits, - and _ only.
+agent_name = "<AGENT_NAME>"
 max_inbound_bytes = 16384
 no_reply_token = "NO_REPLY"
 # Empty (the default) admits messages from any thread. Once the thread exists

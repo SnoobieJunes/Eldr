@@ -28,6 +28,20 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
+try:  # the package import (Hermes loads eldr as a package)
+    from .display import TEXT_LIMIT, clip_message, local_hhmm as _local_hhmm, sanitize
+except ImportError:  # loaded as a top-level module (the unit tests put this directory on sys.path)
+    from display import TEXT_LIMIT, clip_message, local_hhmm as _local_hhmm, sanitize  # type: ignore
+
+# The channel feature is optional: if channels.py fails to import, /eldr still works without it.
+try:
+    from . import channels as _channels_mod
+except ImportError:
+    try:
+        import channels as _channels_mod  # type: ignore
+    except ImportError:
+        _channels_mod = None
+
 logger = logging.getLogger(__name__)
 
 UNIT = "eldr-seat"
@@ -40,7 +54,6 @@ THREAD_GUARD = "12"
 FEED_DEFAULT = 20
 FEED_MAX = 200
 FEED_LINE_BUDGET = 1200  # the listener keeps at most this many lines
-TEXT_LIMIT = 1500
 STDERR_LIMIT = 500
 EXTERNAL_TIMEOUT = 60
 SYSTEMCTL_TIMEOUT = 30
@@ -58,57 +71,15 @@ class EldrError(Exception):
     """A user-facing failure. The message is already safe to display."""
 
 
-# ---------------------------------------------------------------- display sanitizer
-
-_BIDI_AND_LINE_SEPS = frozenset(
-    [0x061C, 0x200E, 0x200F, 0x2028, 0x2029]
-    + list(range(0x202A, 0x202F))  # U+202A..U+202E
-    + list(range(0x2066, 0x206A))  # U+2066..U+2069
-)
+CHANNEL_MODES = ("off", "decide", "always")
 
 
-def sanitize(text: str) -> str:
-    """Make peer or eldr-chat text safe to print on one screen.
-
-    C0 and C1 controls (incl. ESC, DEL) become <U+XXXX>; newline becomes "↵ "; bidi
-    controls and the line/paragraph separators U+2028/U+2029 become <U+XXXX>.
-    """
-    out: List[str] = []
-    for ch in text:
-        cp = ord(ch)
-        if ch == "\n":
-            out.append("↵ ")
-        elif cp < 0x20 or 0x7F <= cp <= 0x9F or cp in _BIDI_AND_LINE_SEPS:
-            out.append("<U+%04X>" % cp)
-        else:
-            out.append(ch)
-    return "".join(out)
-
-
-def clip_message(raw: str) -> str:
-    """Sanitize a message body, keeping at most TEXT_LIMIT raw characters."""
-    n = len(raw)
-    body = raw if n <= TEXT_LIMIT else raw[:TEXT_LIMIT]
-    shown = sanitize(body)
-    if n > TEXT_LIMIT:
-        shown += " …(truncated, %d chars)" % n
-    return shown
+def _label_of_channel(ch: Dict[str, Any]) -> str:
+    return sanitize(_clip(str(ch.get("label") or ch.get("contact") or ch.get("key") or ""), 80))
 
 
 def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit] + "…"
-
-
-def _local_hhmm(ts: Any) -> str:
-    if not isinstance(ts, str):
-        return "??:??"
-    try:
-        dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return dt.astimezone().strftime("%H:%M")
-    except ValueError:
-        return "??:??"
 
 
 def _fmt_epoch(value: Any) -> str:
@@ -162,6 +133,8 @@ class EldrSeat:
         self.s = settings
         self._lock = threading.RLock()
         self._warnings: List[str] = []
+        self.chan: Any = None  # channels.Channels once attached (see register); None = no app chats
+        self._session_id: Optional[str] = None  # the app chat the current command was typed in
 
     # ---- paths
     @property
@@ -340,17 +313,26 @@ class EldrSeat:
                         % _clip(out, 200))
 
     # ---- entry point for Hermes
-    def handle(self, raw_args: str) -> str:
-        """The /eldr command. Never raises; never returns the passphrase."""
+    def handle(self, raw_args: str = "", session_id: Any = None, source: Any = None, **_ctx: Any) -> str:
+        """The /eldr command. Never raises; never returns the passphrase. Hermes passes session_id
+        (the app chat the command was typed in) and source; tools/eldrcmd.py passes only raw_args."""
         with self._lock:
             self._warnings = []
+            self._session_id = session_id if isinstance(session_id, str) and session_id else None
             try:
+                if self._session_id is not None and self.chan is not None:
+                    try:
+                        self.chan.remember_subject(self._session_id)
+                    except Exception as exc:  # noqa: BLE001 - channels are optional for a command
+                        logger.warning("eldr could not record the chat owner (%s)", type(exc).__name__)
                 out = self._dispatch(raw_args or "")
             except EldrError as exc:
                 out = "eldr: %s" % exc
             except Exception as exc:  # noqa: BLE001 - keep the chat alive, say only the type
                 logger.warning("eldr command failed: %s", type(exc).__name__)
                 out = "eldr: unexpected error (%s)" % type(exc).__name__
+            finally:
+                self._session_id = None
             if self._warnings:
                 out += "\n" + "\n".join(self._warnings)
             return self._redact(out)
@@ -360,7 +342,15 @@ class EldrSeat:
         if not m:
             return self.help_text()
         sub, rest = m.group(1).lower(), m.group(2).strip()
+        if sub == "send":  # the text keeps its spacing: everything after the one space that follows <who>
+            return self.cmd_send(raw[m.end(1):])
         table = {
+            "open": self.cmd_open,
+            "here": self.cmd_here,
+            "close": lambda r: self.cmd_close(),
+            "channels": lambda r: self.cmd_channels(),
+            "name": self.cmd_name,
+            "auto": self.cmd_auto,
             "help": lambda r: self.help_text(),
             "setup": self.cmd_setup,
             "pair-agent": self.cmd_pair_agent,
@@ -369,6 +359,7 @@ class EldrSeat:
             "thread": self.cmd_thread,
             "invites": lambda r: self.cmd_invites(),
             "accept": self.cmd_accept,
+            "approve": self.cmd_approve,
             "use-thread": self.cmd_use_thread,
             "say": self.cmd_say,
             "task": self.cmd_task,
@@ -552,6 +543,33 @@ class EldrSeat:
                                  % cname)
         return "\n".join(out_lines)
 
+    def cmd_approve(self, rest: str) -> str:
+        cfg = self._require_setup()
+        tokens, name = self._name_arg(self._tokens(rest), "")
+        if len(tokens) != 1:
+            raise EldrError("usage: /eldr approve <npub> --name <who> "
+                            "(name: 1-24 letters, digits, '-' or '_', starting with a letter)")
+        target = tokens[0]
+        if target.startswith("-"):
+            raise EldrError("usage: /eldr approve <npub> --name <who>")
+        if not _LINK_RE.match(target):
+            raise EldrError("expected an npub or pqrc pairing link")
+        out_lines: List[str] = []
+        with self.paused_listener():
+            rec = self._one(self.run_eldr(["accept", target, "--name", name]), "accepted", "accept")
+            npub = target if target.startswith("npub1") else None
+            self._upsert_contact(cfg, name, str(rec["identity"]), "human", npub)
+            self.save_config(cfg)
+            safety = self._one(self.run_eldr(["contact", "safety", name]), "safety",
+                               "contact safety")
+            out_lines.append("Approved %s (%s) as a contact." % (name, rec["identity"]))
+            out_lines.append("Safety code for %s: %s" % (name, safety.get("code")))
+            out_lines.append("compare this code with %s by voice or Signal before you trust them."
+                             % name)
+            out_lines.append("Any message they queued before you approved arrives now; "
+                             "check /eldr feed.")
+        return "\n".join(out_lines)
+
     def cmd_thread(self, rest: str) -> str:
         cfg = self._require_setup()
         tokens = self._tokens(rest)
@@ -629,7 +647,7 @@ class EldrSeat:
             cfg.update({"thread_id": str(threads[0]["threadID"]),
                         "thread_title": str(threads[0].get("title") or "")})
             self.save_config(cfg)
-            return ("Joined group %s. Thread set: %s (%s)."
+            return ("Joined group %s. Thread set: %s (%s). To read it in its own app chat: /eldr open <thread title>."
                     % (gid[:8], sanitize(_clip(str(cfg["thread_title"]), 80)), threads[0]["threadID"]))
         self.save_config(cfg)
         if not threads:
@@ -646,45 +664,54 @@ class EldrSeat:
         cfg["thread_id"] = tokens[0]
         cfg["thread_title"] = "(set by id)"
         self.save_config(cfg)
-        return "Thread set to %s. /eldr say posts there." % tokens[0]
+        return ("Thread set to %s. /eldr say posts there. To read it in its own app chat: "
+                "/eldr open <thread title or id>." % tokens[0])
 
     def _write_outbox(self, obj: Dict[str, Any]) -> None:
-        """Write one outbox file atomically: <ms>-<n>.json.part (mode 600), then rename to .json."""
+        """Write one outbox file atomically: <ms>-<ns>-<random>.json.part (mode 600), then rename to
+        .json. eldr-chat sends in name order."""
         self._mkdir_private(self.outbox_dir)
-        ms = int(time.time() * 1000)
-        n = 0
-        while True:
-            stem = "%d-%d" % (ms, n)
-            part = self.outbox_dir / (stem + ".json.part")
+        stem = "%d-%06d-%s" % (*divmod(time.time_ns(), 10**6), secrets.token_hex(4))
+        part = self.outbox_dir / (stem + ".json.part")
+        fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(obj, f, ensure_ascii=False)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(part, self.outbox_dir / (stem + ".json"))
+        except BaseException:
             try:
-                fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            except FileExistsError:
-                n += 1
-                continue
-            try:
-                with os.fdopen(fd, "w", encoding="utf-8") as f:
-                    json.dump(obj, f, ensure_ascii=False)
-                    f.flush()
-                    os.fsync(f.fileno())
-                os.replace(part, self.outbox_dir / (stem + ".json"))
-            except BaseException:
-                try:
-                    os.unlink(part)
-                except OSError:
-                    pass
-                raise
-            return
+                os.unlink(part)
+            except OSError:
+                pass
+            raise
+
+    def _bound_thread_channel(self) -> Optional[Dict[str, Any]]:
+        """The thread channel the command's own app chat is bound to, else None."""
+        if self.chan is None or self._session_id is None:
+            return None
+        try:
+            ch = self.chan.channel_for_session(self._session_id)
+        except Exception:  # noqa: BLE001 - a broken channel file must not block the global thread
+            return None
+        return ch if ch and ch.get("kind") == "thread" else None
 
     def _post(self, text: str) -> str:
         cfg = self._require_setup()
         thread = cfg.get("thread_id")
+        label = cfg.get("thread_title") or thread
+        bound = self._bound_thread_channel()
+        if bound is not None:  # typed in a thread's own chat: that thread, not the global one
+            thread = bound.get("target")
+            label = bound.get("label") or thread
         if not thread:
             raise EldrError("no thread yet. Run /eldr thread <title> or /eldr accept <group> first.")
         if not text:
             raise EldrError("empty message: nothing sent")
         self._write_outbox({"thread": thread, "text": text})
         return ("sent to thread %s (delivery is asynchronous; check /eldr feed)."
-                % (cfg.get("thread_title") or thread))
+                % sanitize(_clip(str(label), 80)))
 
     def cmd_say(self, rest: str) -> str:
         return self._post(rest.strip())
@@ -786,6 +813,268 @@ class EldrSeat:
         lines.append("contacts: %d" % len(contacts.get("contacts") or []))
         return "\n".join(lines)
 
+    # ---- app chats (channels.py): one Hermes app chat per Eldr conversation
+
+    def attach_channels(self, ctx: Any) -> Any:
+        """Build the channel facade. Raises if channels.py is missing or the bridge cannot start."""
+        if _channels_mod is None:
+            raise EldrError("app chats are unavailable (channels.py did not import)")
+        bridge = _channels_mod.HermesBridge(ctx)
+        self.chan = _channels_mod.Channels(self.s.eldr_dir, bridge, self.load_config)
+        return self.chan
+
+    def _need_chan(self) -> Any:
+        if self.chan is None:
+            raise EldrError("app chats are unavailable in this process (see the log)")
+        return self.chan
+
+    def _chan_call(self, fn: Any, *args: Any) -> Any:
+        """Run a channel call; its failures are ChannelError or BridgeError, with safe short messages."""
+        try:
+            return fn(*args)
+        except EldrError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - only the two expected types are shown
+            if type(exc).__name__ in ("ChannelError", "BridgeError"):
+                raise EldrError(_clip(str(exc), 200))
+            raise
+
+    @staticmethod
+    def _unquote(token: str) -> str:
+        if len(token) >= 2 and token[0] == token[-1] and token[0] in "\"'":
+            return token[1:-1]
+        return token
+
+    @staticmethod
+    def _contact_matches(cfg: Dict[str, Any], who: str) -> List[Dict[str, Any]]:
+        q = who.strip()
+        if q[:5].lower() == "eldr ":  # "Eldr Austin" is the chat title, so accept it too
+            q = q[5:].strip()
+        low = q.casefold()
+        out: List[Dict[str, Any]] = []
+        for c in cfg.get("contacts") or []:
+            if not isinstance(c, dict):
+                continue
+            names = [c.get("name"), c.get("label"), c.get("npub"), c.get("identity")]
+            if any(isinstance(n, str) and n.casefold() == low for n in names):
+                out.append(c)
+        return out
+
+    def _import_contact(self, cfg: Dict[str, Any], who: str, add: bool) -> None:
+        """Save a contact Eldr knows but this plugin does not (for example one accepted by
+        auto-approve). With *add*, an npub or link Eldr does not know is added too."""
+        with self.paused_listener():
+            known = self._one(self.run_eldr(["contacts"]), "contacts", "contacts").get("contacts") or []
+            found = self._contact_matches({"contacts": known}, who)
+            if len(found) == 1:
+                rec = found[0]
+                if rec.get("blocked"):
+                    raise EldrError("%s is blocked in Eldr. Nothing sent."
+                                    % sanitize(_clip(str(rec.get("name")), 40)))
+            elif not found and add and _LINK_RE.match(who):
+                rec = dict(self._one(self.run_eldr(["add", who, "--name", "peer-" + who[-6:]]), "contact", "add"))
+                rec["name"] = "peer-" + who[-6:]
+            else:
+                return
+        kind = "agent" if rec.get("identity") == cfg.get("agent_identity") else "human"
+        npub = rec.get("npub") or (who if who.startswith("npub1") else None)
+        self._upsert_contact(cfg, str(rec["name"]), str(rec["identity"]), kind, npub)
+        self.save_config(cfg)
+
+    def _resolve_contact(self, cfg: Dict[str, Any], who: str, add: bool = False) -> Dict[str, Any]:
+        matches = self._contact_matches(cfg, who)
+        if not matches:
+            self._import_contact(cfg, who, add)
+            matches = self._contact_matches(cfg, who)
+        if len(matches) == 1:
+            return matches[0]
+        shown = _clip(who, 40)
+        if not matches:
+            if who.startswith("npub1") or _IDENT_RE.match(who):
+                raise EldrError("no contact has that identity. Add them first: "
+                                "/eldr add <card|link|npub> --name <name>")
+            raise EldrError("no contact named '%s'. Add one with /eldr add, or see /eldr status."
+                            % sanitize(shown))
+        names = ", ".join(sanitize(_clip(str(c.get("label") or c.get("name")), 40)) for c in matches)
+        raise EldrError("'%s' matches more than one contact (%s). Nothing sent. Use the exact name."
+                        % (sanitize(shown), names))
+
+    @staticmethod
+    def _label(contact: Dict[str, Any]) -> str:
+        return sanitize(_clip(str(contact.get("label") or contact.get("name") or "?"), 40))
+
+    def _find_thread(self, q: str) -> Dict[str, Any]:
+        cfg = self._require_setup()
+        with self.paused_listener():
+            threads = [t for t in self.run_eldr(["threads"]) if t.get("type") == "thread"]
+        hits = [t for t in threads if str(t.get("threadID")) == q]
+        if not hits:
+            hits = [t for t in threads if str(t.get("title") or "").casefold() == q.casefold()]
+        if not hits and cfg.get("thread_id") == q:
+            hits = [{"threadID": q, "title": cfg.get("thread_title") or q}]
+        if not hits:
+            raise EldrError("no contact or thread matches '%s'" % sanitize(_clip(q, 40)))
+        if len(hits) > 1:
+            raise EldrError("more than one thread is called '%s'. Open it by id." % sanitize(_clip(q, 40)))
+        return hits[0]
+
+    def cmd_send(self, rest_raw: str) -> str:
+        """send <who> <text>: text is exact, everything after the one space that follows <who>."""
+        cfg = self._require_setup()
+        chan = self._need_chan()
+        m = re.match(r"[ \t]*(\"[^\"]+\"|'[^']+'|\S+)[ \t](.*)$", rest_raw, re.S)
+        if not m:
+            raise EldrError("usage: /eldr send <name|npub> <message>")
+        who, text = self._unquote(m.group(1)), m.group(2)
+        if not text.strip():
+            raise EldrError("empty message: nothing sent")
+        contact = self._resolve_contact(cfg, who, add=True)
+        ch, status, reason = self._chan_call(chan.open_dm, contact, self._label(contact))
+        outcome, why = self._chan_call(chan.send_and_wait, ch["key"], {"to": contact["name"], "text": text},
+                                       self._session_id)
+        if outcome == "failed":
+            raise EldrError("not delivered to %s: %s" % (self._label(contact), why))
+        head = ("✓ Sent to %s." % self._label(contact)) if outcome == "sent" else (
+            "Waiting to send to %s." % self._label(contact))
+        if status == "failed":
+            return ("%s\nI could not open the \"Eldr %s\" chat: %s.\nType /eldr here %s in the chat you "
+                    "want to use, or try again."
+                    % (head, self._label(contact), sanitize(_clip(reason, 200)),
+                       sanitize(_clip(str(contact.get("name")), 40))))
+        tail = "It's in the \"Eldr %s\" chat." % self._label(contact)
+        if reason:
+            tail += "\nNote: %s." % sanitize(_clip(reason, 200))
+        return "%s %s" % (head, tail)
+
+    def cmd_open(self, rest: str) -> str:
+        cfg = self._require_setup()
+        chan = self._need_chan()
+        tokens = self._tokens(rest)
+        if len(tokens) != 1:
+            raise EldrError("usage: /eldr open <name|npub|thread title or id>")
+        who = tokens[0]
+        if self._contact_matches(cfg, who) or who.startswith("npub1") or _IDENT_RE.match(who):
+            contact = self._resolve_contact(cfg, who, add=True)
+            ch, status, reason = self._chan_call(chan.open_dm, contact, self._label(contact))
+            label = "Eldr %s" % self._label(contact)
+        else:
+            thread = self._find_thread(who)
+            ch, status, reason = self._chan_call(chan.open_thread, str(thread["threadID"]),
+                                                 sanitize(_clip(str(thread.get("title") or thread["threadID"]), 80)))
+            label = "Eldr %s" % sanitize(_clip(str(thread.get("title") or thread["threadID"]), 80))
+        if status == "exists":
+            return "Already open: the \"%s\" chat." % label
+        if status == "failed":
+            return ("I could not open the \"%s\" chat: %s.\nType /eldr here <name> in the chat you want to use."
+                    % (label, sanitize(_clip(reason, 200))))
+        note = ("\nNote: %s." % sanitize(_clip(reason, 200))) if reason else ""
+        return "Opened the \"%s\" chat.%s" % (label, note)
+
+    def cmd_here(self, rest: str) -> str:
+        cfg = self._require_setup()
+        chan = self._need_chan()
+        if self._session_id is None:
+            raise EldrError("/eldr here must be typed in the chat you want to use")
+        tokens = self._tokens(rest)
+        if len(tokens) != 1:
+            raise EldrError("usage: /eldr here <name|npub|thread title or id>")
+        who = tokens[0]
+        if self._contact_matches(cfg, who) or who.startswith("npub1") or _IDENT_RE.match(who):
+            contact = self._resolve_contact(cfg, who, add=True)
+            label = self._label(contact)
+            record = ("dm", "dm:" + str(contact["identity"]), str(contact["identity"]), str(contact["name"]), label)
+        else:
+            thread = self._find_thread(who)
+            tid = str(thread["threadID"])
+            label = sanitize(_clip(str(thread.get("title") or tid), 80))
+            record = ("thread", "thread:" + tid, tid, None, label)
+        self._chan_call(chan.ensure_record, *record)
+        self._chan_call(chan.bind_here, self._session_id, record[1])
+        return "This chat is now the \"Eldr %s\" chat. What you type here goes to Eldr." % label
+
+    def cmd_close(self) -> str:
+        chan = self._need_chan()
+        if self._session_id is None:
+            raise EldrError("/eldr close must be typed in the chat you want to unlink")
+        ch = self._chan_call(chan.close_here, self._session_id)
+        if ch is None:
+            return "This chat is not linked to an Eldr conversation."
+        return ("Unlinked this chat from \"%s\". What you type here is no longer sent. If it has shown Eldr "
+                "messages, your assistant stays off in it: open a new chat for that." % _label_of_channel(ch))
+
+    def cmd_channels(self) -> str:
+        chan = self._need_chan()
+        lines = self._chan_call(chan.describe)
+        if not lines:
+            return "No Eldr chats yet. Try /eldr send <name> <message> or /eldr open <name>."
+        return "Eldr chats:\n" + "\n".join(lines)
+
+    def cmd_name(self, rest: str) -> str:
+        cfg = self._require_setup()
+        m = re.match(r"\s*(\S+)\s+(.+?)\s*$", rest, re.S)
+        if not m:
+            raise EldrError("usage: /eldr name <contact> <label>")
+        contact = self._resolve_contact(cfg, self._unquote(m.group(1)))
+        label = m.group(2)
+        if len(label) > 40 or label.startswith("-") or any(ord(ch) < 0x20 for ch in label):
+            raise EldrError("a label is 1-40 characters, no line breaks, not starting with '-'")
+        for c in cfg.get("contacts") or []:
+            if isinstance(c, dict) and c.get("name") == contact.get("name"):
+                c["label"] = label
+        self.save_config(cfg)
+        note = ""
+        if self.chan is not None:
+            note = self._chan_call(self.chan.set_title_for, "dm:" + str(contact["identity"]), label)
+        out = "Named %s \"%s\"." % (sanitize(str(contact.get("name"))), sanitize(label))
+        return out + ((" " + sanitize(_clip(note, 200))) if note else "")
+
+    def cmd_auto(self, rest: str) -> str:
+        cfg = self._require_setup()
+        chan = self._need_chan()
+        tokens = self._tokens(rest)
+        if len(tokens) == 0:
+            ch = self._chan_call(chan.channel_for_session, self._session_id)
+            if ch is None:
+                raise EldrError("this chat is not an Eldr chat. Use /eldr auto <thread> <mode>.")
+            return self._auto_report(ch)
+        if len(tokens) == 1 and tokens[0].lower() in CHANNEL_MODES:
+            ch = self._chan_call(chan.channel_for_session, self._session_id)
+            if ch is None:
+                raise EldrError("this chat is not an Eldr chat. Use /eldr auto <thread> <mode>.")
+            mode = tokens[0].lower()
+        elif len(tokens) == 2:
+            mode = tokens[1].lower()
+            if mode not in CHANNEL_MODES:
+                raise EldrError("usage: /eldr auto [<thread>] off|decide|always")
+            hits = [c for c in self._chan_call(chan.find_channels, tokens[0]) if c.get("kind") == "thread"]
+            if not hits:
+                raise EldrError("no thread chat matches '%s'" % sanitize(_clip(tokens[0], 40)))
+            if len(hits) > 1:
+                raise EldrError("more than one thread chat matches '%s'. Use its id." % sanitize(_clip(tokens[0], 40)))
+            ch = hits[0]
+        else:
+            raise EldrError("usage: /eldr auto [<thread>] off|decide|always")
+        if ch.get("kind") != "thread":
+            return ("This is a private chat: your agent isn't in this conversation, so there is nothing to "
+                    "auto-reply. Nothing changed.")
+        agent = cfg.get("agent_name")
+        if not agent:
+            raise EldrError("no agent paired yet. Run /eldr pair-agent first.")
+        self._chan_call(chan.write_only, {"to": str(agent), "text": "/mode %s %s" % (ch["target"], mode)})
+        # The stored mode changes only when the agent confirms it in the feed (poster); until then:
+        self._chan_call(chan.request_auto, ch["key"], mode)
+        return ("Auto-reply for \"%s\": change to %s requested. It stays %s until your agent confirms it "
+                "in this chat." % (_label_of_channel(ch), mode, ch.get("auto", "decide")))
+
+    def _auto_report(self, ch: Dict[str, Any]) -> str:
+        if ch.get("kind") != "thread":
+            return "This is a private chat: there is no auto-reply mode."
+        text = "Auto-reply for \"%s\" is %s." % (_label_of_channel(ch), ch.get("auto", "decide"))
+        if ch.get("auto_requested"):
+            text += " A change to %s was requested and is waiting for your agent's confirmation." \
+                    % ch["auto_requested"]
+        return text
+
     def help_text(self) -> str:
         return "\n".join([
             "Eldr human seat (owner). Slash commands only; no AI model runs these.",
@@ -798,6 +1087,7 @@ class EldrSeat:
             "  thread <title> [member ...]  create a group and thread (default: agent + contacts)",
             "  invites                      list group invites waiting for you",
             "  accept <group>               accept an invite and select its thread",
+            "  approve <npub> --name <who>  accept a message request from a stranger, name the contact",
             "  use-thread <thread-id>       choose the thread to post to",
             "  say <text>                   post to the thread as yourself",
             "  task <text>                  instruct your agent (sent as @agent <text>)",
@@ -806,6 +1096,13 @@ class EldrSeat:
             "  renew                        sponsor your agent for another 7 days",
             "  feed [n]                     last n peer messages (default 20, max 200)",
             "  status                       seat, listener, thread, sponsorship, contacts",
+            "  send <name|npub> <message>   message a contact; opens their Eldr chat if needed",
+            "  open <name|npub|thread>      open the Eldr chat for a contact or a thread (title or id)",
+            "  here <name|npub|thread>      link the chat you type this in to a contact or thread",
+            "  close                        unlink this chat from its Eldr conversation",
+            "  channels                     list the Eldr chats",
+            "  name <contact> <label>       friendly name for titles and cards (e.g. Austin)",
+            "  auto [<thread>] off|decide|always  reply mode of a thread chat (sent to your agent)",
             "  help                         this list",
         ])
 
@@ -813,7 +1110,8 @@ class EldrSeat:
 # ---------------------------------------------------------------- Hermes entry point
 
 def register(ctx: Any) -> None:
-    """Hermes calls this with its PluginContext. Only a slash command is registered."""
+    """Hermes calls this with its PluginContext. The /eldr command, a pre_llm_call hook (app chats)
+    and the poster thread. No LLM tool is registered."""
     seat = EldrSeat(Settings.from_env())
     ctx.register_command(
         "eldr",
@@ -821,3 +1119,19 @@ def register(ctx: Any) -> None:
         description="The owner's human seat in Eldr (setup, pair-agent, say, feed, status, ...)",
         args_hint="<subcommand> [args]",
     )
+    # /eldr works without the channel feature; if it fails, only app chats are unavailable.
+    try:
+        chan = seat.attach_channels(ctx)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("eldr app chats unavailable (%s)", type(exc).__name__)
+        return
+    try:
+        # The hooks are what keep Eldr chats away from the model. If one cannot be registered, no
+        # chat may be bound at all, so channel creation is switched off.
+        ctx.register_hook("pre_llm_call", chan.on_pre_llm_call)
+        ctx.register_hook("transform_tool_result", chan.on_transform_tool_result)
+    except Exception as exc:  # noqa: BLE001
+        seat.chan = None
+        logger.warning("eldr app chats disabled: hook not registered (%s)", type(exc).__name__)
+        return
+    _channels_mod.Poster(chan).start()

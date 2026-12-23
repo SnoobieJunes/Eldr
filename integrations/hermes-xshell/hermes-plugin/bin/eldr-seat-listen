@@ -37,7 +37,7 @@ TRIM_KEEP = 1000
 # from peers (see summarize()).
 SYSTEM_TYPES = {
     "group-invite", "thread", "sponsorship", "warning", "violation", "quarantined",
-    "error", "sent", "reconnect", "aiInvite", "aiWindow",
+    "error", "sent", "reconnect", "aiInvite", "aiWindow", "request",
 }
 
 
@@ -72,6 +72,10 @@ def summarize(ev):
     if t == "reconnect":
         return "reconnect from %s%s" % (str(ev.get("contact", ""))[:80],
                                         " (auto-approved)" if ev.get("autoAccepted") else "")
+    if t == "request":
+        return "message request from %s%s — run /eldr approve <npub> --name <who> to accept" % (
+            str(ev.get("npub", ""))[:70],
+            " (auto-approved)" if ev.get("autoAccepted") else "")
     if t == "aiInvite":
         return "AI %s thread %s until %s" % (_short(ev.get("identity")), _short(ev.get("thread"), 8),
                                              ev.get("until"))

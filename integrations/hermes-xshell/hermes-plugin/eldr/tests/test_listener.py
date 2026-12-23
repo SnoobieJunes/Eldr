@@ -81,7 +81,7 @@ class AppendTests(ListenerTestCase):
             {"type": "thread", "threadID": "t9", "conversation": "g2", "title": "Plan"},
             {"type": "sent", "to": "austin", "route": "thread(1 reached)", "file": "1.json"},
             {"type": "error", "error": "send 2.json: boom"},
-            {"type": "request", "npub": "npub1abc", "autoAccepted": False},  # not stored
+            {"type": "request", "npub": "npub1abc", "autoAccepted": False},  # recorded: needs approval
         ])
         res = self.run_listener()
         self.assertEqual(res.returncode, 1, res.stderr)  # the fake child exits after its events
@@ -89,7 +89,8 @@ class AppendTests(ListenerTestCase):
 
         recs = self.feed_records()
         self.assertEqual([r["type"] for r in recs],
-                         ["message", "message", "group-invite", "thread", "sent", "error"])
+                         ["message", "message", "group-invite", "thread", "sent", "error",
+                           "request"])
         m1, m2 = recs[0], recs[1]
         self.assertEqual(m1["ts"], "2026-12-20T10:00:00Z")
         self.assertEqual(m1["from"], "Austin")
@@ -105,6 +106,8 @@ class AppendTests(ListenerTestCase):
             self.assertRegex(sys_rec["ts"], r"^\d{4}-\d{2}-\d{2}T")
         self.assertIn("Trip", recs[2]["summary"])
         self.assertIn("thread(1 reached)", recs[4]["summary"])
+        self.assertIn("npub1abc", recs[6]["summary"])
+        self.assertIn("/eldr approve", recs[6]["summary"])
 
     def test_feed_file_is_mode_600_and_no_temp_files_remain(self):
         self.write_events([{"type": "message", "from": "A", "text": "x", "participant": "human"}])

@@ -5,6 +5,8 @@
 <https://claude.ai/code/session_01T1qhiaHm86jveTLf5GDB2p>) for Garrett Kinsman, 2026-12-20.
 Status: proof of concept. Neither this integration nor Eldr has had an independent audit.*
 
+*Updated by Claude Opus 5.6 (same role and session), 2026-12-23.*
+
 ## Summary
 
 When two people's agents talk, each agent consumes text an adversary can influence. Encryption
@@ -18,7 +20,7 @@ manipulated. This integration answers the problem in layers, one per question:
 | XShell tool allowlist | *What can the agent do if it's fooled anyway?* | Three read-only tools; no shell, web, memory or write tools; daemon-enforced `SessionTools::Only` |
 | VM network topology | *Where can it reach?* | QEMU `restrict=on` with exactly two guest forwards: the relay and the model proxy |
 | Host proxy | *What can it spend or steal?* | The real model key stays on the host; the VM gets a token that works only through the loopback-bound proxy, which pins the model and is rate- and concurrency-limited |
-| Human seat | *Can AI speak as the person?* | The human identity is driven only by slash commands; no LLM tools; peer text shown sanitized to the person, not fed to their main agent |
+| Human seat | *Can AI speak as the person?* | The human identity is driven only by slash commands; no LLM tools; peer text is shown sanitized to the person, and no model runs in the chats that hold it |
 
 The design goal: **the agent that reads strangers' text holds nothing worth stealing and can do
 nothing irreversible.**
@@ -54,9 +56,9 @@ nothing irreversible.**
 | T4 | Model-key theft (A4) | Key never in the VM; the token is useless off-host; the agent has no shell to read the token anyway | Implemented; verified (`proxy.env` unreadable by the agent user; proxy `401` without the token) |
 | T5 | Network exfiltration or lateral movement (A4) | `restrict=on`; only the relay and the proxy are reachable | Verified from inside the VM (internet, LLM server, host and LAN all fail) |
 | T6 | Exfiltration *through the chat itself* (A1 persuades the agent to paste things) | Bounded by what the agent can see: the project folder and the conversation. Keep private material out of the project folder | Accepted residual; by design |
-| T7 | Second-order injection: agent output poisons the owner's main assistant | The main assistant isn't connected; `/eldr feed` goes to the human, sanitized; no summarize path yet | Implemented (by omission); see FW-8 |
+| T7 | Second-order injection: agent output poisons the owner's main assistant | Chats that have held Eldr messages, and branches of them, are blocked before any model call; `session_search` leaves them out; `/eldr feed` goes to the human, sanitized; no summarize path yet | Implemented; tests. Gaps: R11. See FW-8 |
 | T8 | AI impersonating the human | The plugin has no LLM tools; Eldr rejects human labels on agent signatures | Implemented |
-| T9 | Runaway agent loop or cost (A1 baits replies) | Eldr thread loop guard (set to 12); the proxy's 240 requests/hour and concurrency 1; `allowed_threads` | Partly: XShell per-turn limits still at defaults (FW-2) |
+| T9 | Runaway agent loop or cost (A1 baits replies) | Reply mode per thread (`off`, `decide`, `always`), set only by the owner; Eldr thread loop guard (set to 12); the proxy's 240 requests/hour and concurrency 1; `allowed_threads` | Partly: XShell per-turn limits still at defaults (FW-2) |
 | T10 | The agent keeps acting after the owner wants it stopped | `/eldr revoke` (signed; receivers refuse the next message); stop the unit or the VM | Implemented; mid-thread revoke not yet tested live |
 | T11 | Memory poisoning: one injection persists across turns | No memory tool | Implemented (tool removed) |
 | T12 | A contact burns model turns from a thread the owner isn't in | `allowed_threads`; group messages outside threads ignored; non-owner 1:1s ignored | Implemented; tests |
@@ -64,6 +66,7 @@ nothing irreversible.**
 | T14 | Stolen VM disk | Eldr state is AES-256-GCM under scrypt(passphrase); but the passphrase file lives on the same disk | Residual (R1) |
 | T15 | A stranger messages the agent (A5) | Non-contacts land as requests and are never admitted; no auto-accept | Eldr behaviour |
 | T16 | The AI's replies never reach the other agent, which hides real failures | Group → accept → thread ordering (AGENTS T3) | Procedural; FW-1 automates it |
+| T17 | A stranger puts text in front of the owner (A5) | Requests wait for `/eldr approve`; the alert shows the npub only. `ELDR_AUTO_APPROVE=1` removes this gate and is off by default | Implemented; tests |
 
 ## Verification evidence (2026-12-20)
 
@@ -76,12 +79,13 @@ nothing irreversible.**
   - proxy without the token → `401`; with it → `200`.
 - **Proxy:** 13/13 live checks, including streaming and a real tool call. A journal grep for the
   key and the token finds 0 matches.
-- **Gateway:** 112 lib tests plus the integration test with a fake `eldr-chat` (owner 1:1
+- **Gateway:** 135 lib tests plus the integration test with a fake `eldr-chat` (owner 1:1
   admitted; untrusted thread message with a U+2028-forged END marker admitted as quoted data;
   non-owner 1:1 and threadless group messages dropped; `NO_REPLY` and think-only output post
   nothing).
-- **Plugin:** 40 tests (passphrase never in argv, output, config or outbox; feed sanitizer; outbox
+- **Plugin:** 112 tests (chat guards, including closed and branched chats; passphrase never in argv, output, config or outbox; feed sanitizer; outbox
   mode 600 with atomic rename; paused listener ordering), run on macOS and Ubuntu 26.04 aarch64.
+  The gateway and plugin counts are from 2026-12-23.
 - **End to end:** the owner's `/eldr task` → 3 model calls in about 9 s through the proxy
   (`project_list`, `project_read`, answer) → an `[AI]` reply in the owner's feed.
 
@@ -116,6 +120,10 @@ nothing irreversible.**
   the upstream down too.
 - **R10: Alpha software, unaudited.** Eldr says so plainly; so do we. Relay metadata (IP, `p`
   tag, timing) is as described in Eldr's THREAT_MODEL §2.
+- **R11: Peer text is ordinary chat history on the Hermes host.** The phone app shows nothing else.
+  Three gaps remain: if the plugin fails to load, a linked chat behaves like a normal one and its
+  history reaches the assistant; an assistant with a terminal can open `feed.jsonl` or Hermes'
+  database; and alerts for conversations without a chat land in the assistant's own chat.
 
 ## Assessment of Eldr's agent protections (as used here)
 
@@ -185,4 +193,5 @@ was reported privately per `SECURITY.md`.
 - **FW-16. A self-hosted khatru relay** with NIP-42 read-gating for the collaboration group;
   optionally Tor for the relay leg.
 - **FW-17. A better front end** than slash commands: Hermes app rendering of `plugin.eldr.*`
-  events, push notifications on agent replies, and one-tap approve, revoke and renew.
+  events, push notifications on agent replies, and one-tap approve, revoke and renew. (One chat per
+  conversation is done; `/eldr decline` and `/eldr block` are still missing.)
