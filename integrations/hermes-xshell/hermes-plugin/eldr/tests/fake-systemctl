@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""Fake `systemctl --user` for the eldr plugin tests.
+
+Records every call (argv, one JSON line) to $FAKE_SYSTEMCTL_LOG and keeps the unit state
+in $FAKE_SYSTEMCTL_STATE ("active" or "inactive"; missing means inactive).
+  is-active -> prints the state, exit 0 when active, 3 otherwise
+  stop      -> inactive;  start / enable --now -> active
+  $FAKE_SYSTEMCTL_FAIL_ON=<verb> makes that verb exit 1
+"""
+import json
+import os
+import sys
+import time
+
+
+def main(argv):
+    log = os.environ.get("FAKE_SYSTEMCTL_LOG")
+    state_path = os.environ.get("FAKE_SYSTEMCTL_STATE")
+    if log:
+        with open(log, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"argv": argv, "ts": time.time()}) + "\n")
+    args = [a for a in argv if a != "--user"]
+    verb = args[0] if args else ""
+    state = "inactive"
+    if state_path and os.path.exists(state_path):
+        with open(state_path, "r", encoding="utf-8") as f:
+            state = f.read().strip() or "inactive"
+    if os.environ.get("FAKE_SYSTEMCTL_FAIL_ON") == verb:
+        sys.stderr.write("fake systemctl: injected failure for %s\n" % verb)
+        return 1
+    if verb == "is-active":
+        sys.stdout.write(state + "\n")
+        return 0 if state == "active" else 3
+    if verb in ("stop", "start", "enable", "daemon-reload"):
+        if verb == "stop":
+            state = "inactive"
+        elif verb == "start" or (verb == "enable" and "--now" in args):
+            state = "active"
+        if state_path and verb != "daemon-reload":
+            with open(state_path, "w", encoding="utf-8") as f:
+                f.write(state)
+        return 0
+    sys.stderr.write("fake systemctl: unsupported verb %s\n" % verb)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

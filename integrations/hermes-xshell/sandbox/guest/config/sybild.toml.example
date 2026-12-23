@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# sybild for the Eldr relay agent, inside its VM. Install as
+# /etc/eldr-agent/sybild.toml, replace REPLACE_WITH_OWNER_IDENTITY_HEX with
+# the owner's Eldr identity (64 lowercase hex characters), and check it with
+# `sybild check --config /etc/eldr-agent/sybild.toml`.
+#
+# Placeholders to replace before use: <OWNER_NAME>, <USER_ID>, <AGENT_NAME>, <MODEL_ID>,
+# REPLACE_WITH_OWNER_IDENTITY_HEX, the relay if not Eldr's default, and the
+# optional <THREAD_ID>. <USER_ID> is a sybild user name: 1 to 32 of a-z, 0-9, _ and -,
+# starting with a letter (for example the owner's first name in lower case).
+
+workspace = "/var/lib/eldr-agent/workspace"
+state_directory = "/var/lib/eldr-agent/state"
+xshell_config = "/etc/eldr-agent/xshell.toml"
+
+# The shared project folder, which the `project` tool group reads read-only.
+project_directory = "/srv/eldr-project"
+
+[model]
+# The profile name must match [models.<name>] in xshell.toml.
+profile_name = "upstream"
+provider = "openai"
+# Replace <MODEL_ID> with your model id. The host proxy forces its own MODEL on
+# every upstream request, so keep the two values in step.
+model = "<MODEL_ID>"
+# Loopback on purpose: xshell sends a credential only over https or to
+# loopback. In the VM, a local socat forward on 127.0.0.1:18899 leads to the
+# host's proxy.
+base_url = "http://127.0.0.1:18899/v1"
+api_key_env = "ELDR_PROXY_TOKEN"
+context_tokens = 131072
+
+# The Eldr account. Only `eldr-chat listen` runs; see src/eldr.rs.
+[eldr]
+eldr_chat = "/usr/local/bin/eldr-chat"
+state_directory = "/var/lib/eldr-agent/eldr"
+passphrase_file = "/etc/eldr-agent/eldr.passphrase"
+relay = "wss://relay.lerants.com"
+outbox_directory = "/var/lib/eldr-agent/outbox"
+owner_identity = "REPLACE_WITH_OWNER_IDENTITY_HEX"
+owner_name = "<OWNER_NAME>"
+# The @name that reaches the agent in a thread whose reply mode is off. Letters,
+# digits, - and _ only.
+agent_name = "<AGENT_NAME>"
+max_inbound_bytes = 16384
+no_reply_token = "NO_REPLY"
+# Empty (the default) admits messages from any thread. Once the thread exists
+# (docs/RUNBOOK.md, step 6), restrict the agent to it:
+# allowed_threads = ["<THREAD_ID>"]
+
+# The owner alone, with the read-only project folder and nothing else: no
+# memory (a writable store would let injected instructions persist), no
+# shell, no web search and no schedule. Only the owner's Eldr identity is a
+# user; every other sender is untrusted.
+[[users]]
+name = "<USER_ID>"
+eldr = "REPLACE_WITH_OWNER_IDENTITY_HEX"
+tools = ["project"]

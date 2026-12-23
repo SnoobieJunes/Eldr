@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[Unit]
+Description=Eldr relay agent (sybild + eldr-chat AI account) for the Eldr PoC
+After=network-online.target eldr-model-fwd.service
+Wants=eldr-model-fwd.service
+[Service]
+User=eldr-agent
+Group=eldr-agent
+EnvironmentFile=/etc/eldr-agent/proxy.env
+ExecStart=/usr/local/bin/sybild run --config /etc/eldr-agent/sybild.toml
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/eldr-agent
+ReadOnlyPaths=/srv/eldr-project /etc/eldr-agent
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+MemoryMax=2G
+TasksMax=256
+UMask=0077
+[Install]
+WantedBy=multi-user.target

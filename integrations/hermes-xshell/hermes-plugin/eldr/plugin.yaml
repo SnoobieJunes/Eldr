@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+name: eldr
+label: Eldr seat
+version: 0.2.1
+kind: standalone
+requires_hermes: ">=1.0.0"
+description: >
+  the owner's human seat in Eldr (post-quantum end-to-end encrypted messenger).
+  Registers the /eldr slash command, a pre_llm_call hook that keeps app chats bound
+  to Eldr away from the model, a transform_tool_result hook that keeps those chats out
+  of session_search, and a poster thread that writes Eldr messages into those chats as
+  notes. No LLM tools. Peer text is shown to the owner and is never sent to a model.

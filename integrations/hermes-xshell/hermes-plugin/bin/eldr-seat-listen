@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+"""eldr-seat-listen: keep the owner's Eldr human seat listening and log what arrives.
+
+Runs `eldr-chat --json --state <seat> listen --outbox <outbox>` as a child process and
+appends one record per event to feed.jsonl. Peer text is stored here and shown to the owner
+only through `/eldr feed`; it never goes to a model.
+
+Stdlib only. Run as: python3 -I eldr-seat-listen   (systemd user unit eldr-seat.service)
+
+Environment overrides (tests only; the unit sets none):
+  ELDR_SEAT_DIR        the ~/.hermes/eldr directory
+  ELDR_SEAT_ELDR_CHAT  path to the eldr-chat binary
+"""
+
+import datetime
+import json
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+
+HOME = os.path.expanduser("~")
+BASE = os.environ.get("ELDR_SEAT_DIR") or os.path.join(HOME, ".hermes", "eldr")
+SEAT = os.path.join(BASE, "seat")
+OUTBOX = os.path.join(BASE, "outbox")
+FEED = os.path.join(BASE, "feed.jsonl")
+PASSFILE = os.path.join(BASE, "seat.passphrase")
+ELDR_CHAT = os.environ.get("ELDR_SEAT_ELDR_CHAT") or os.path.join(HOME, ".local", "bin", "eldr-chat")
+CHILD_PATH = "/usr/bin:/bin"
+
+TRIM_WHEN_OVER = 1200
+TRIM_KEEP = 1000
+
+# Event types that become short system records. Only names and ids are kept, never free text
+# from peers (see summarize()).
+SYSTEM_TYPES = {
+    "group-invite", "thread", "sponsorship", "warning", "violation", "quarantined",
+    "error", "sent", "reconnect", "aiInvite", "aiWindow", "request",
+}
+
+
+def now_iso():
+    return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+
+
+def _short(value, n=12):
+    return str(value or "")[:n]
+
+
+def summarize(ev):
+    """One short line for a system event. Peer free text is dropped; names and ids are kept."""
+    t = ev.get("type")
+    if t == "group-invite":
+        return "group invite '%s' from %s (%s members)" % (
+            str(ev.get("name", ""))[:80], _short(ev.get("from")), ev.get("members", "?"))
+    if t == "thread":
+        return "new thread '%s' (%s)" % (str(ev.get("title", ""))[:80], _short(ev.get("threadID"), 8))
+    if t == "sponsorship":
+        return "sponsorship: %s" % str(ev.get("note", ""))[:200]
+    if t == "warning":
+        return "WARNING %s for %s" % (str(ev.get("warning", ""))[:40], str(ev.get("contact", ""))[:80])
+    if t == "violation":
+        return "protocol violation from %s" % _short(ev.get("from"))
+    if t == "quarantined":
+        return "quarantined wrap %s" % _short(ev.get("wrap"), 8)
+    if t == "error":
+        return "error: %s" % str(ev.get("error", ""))[:200]
+    if t == "sent":
+        return "sent to %s via %s" % (str(ev.get("to", ""))[:80], str(ev.get("route", ""))[:80])
+    if t == "reconnect":
+        return "reconnect from %s%s" % (str(ev.get("contact", ""))[:80],
+                                        " (auto-approved)" if ev.get("autoAccepted") else "")
+    if t == "request":
+        return "message request from %s%s — run /eldr approve <npub> --name <who> to accept" % (
+            str(ev.get("npub", ""))[:70],
+            " (auto-approved)" if ev.get("autoAccepted") else "")
+    if t == "aiInvite":
+        return "AI %s thread %s until %s" % (_short(ev.get("identity")), _short(ev.get("thread"), 8),
+                                             ev.get("until"))
+    if t == "aiWindow":
+        return "AI %s window in %s until %s" % (_short(ev.get("identity")),
+                                                _short(ev.get("conversation")), ev.get("until"))
+    return t or "event"
+
+
+def to_record(ev):
+    """Feed record for one eldr-chat event, or None when the event is not stored."""
+    t = ev.get("type")
+    if t == "message":
+        return {
+            "ts": ev.get("receivedAt") or now_iso(),
+            "type": "message",
+            "from": str(ev.get("from", "")),
+            "fromIdentity": str(ev.get("fromIdentity", "")),
+            "participant": str(ev.get("participant", "")),
+            "thread": ev.get("thread"),
+            "groupID": ev.get("groupID") or ev.get("group"),
+            "text": str(ev.get("text", "")),
+        }
+    if t in SYSTEM_TYPES:
+        return {"ts": now_iso(), "type": t, "summary": summarize(ev)}
+    return None
+
+
+class Feed(object):
+    """Append-only feed with trimming. This process is the only writer."""
+
+    def __init__(self, path):
+        self.path = path
+        self.count = self._count()
+
+    def _count(self):
+        try:
+            with open(self.path, "rb") as f:
+                return sum(1 for _ in f)
+        except FileNotFoundError:
+            return 0
+
+    def append(self, rec):
+        data = (json.dumps(rec, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8")
+        fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        try:
+            view = memoryview(data)
+            while view:
+                written = os.write(fd, view)
+                view = view[written:]
+        finally:
+            os.close(fd)
+        self.count += 1
+        if self.count > TRIM_WHEN_OVER:
+            self.trim()
+
+    def trim(self):
+        with open(self.path, "rb") as f:
+            lines = f.readlines()
+        keep = lines[-TRIM_KEEP:]
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(self.path), prefix=".feed-", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.writelines(keep)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, self.path)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+        self.count = len(keep)
+
+
+def main():
+    for needed in (ELDR_CHAT, PASSFILE, SEAT):
+        if not os.path.exists(needed):
+            sys.stderr.write("eldr-seat-listen: missing %s (run /eldr setup first)\n" % needed)
+            return 1
+    os.makedirs(OUTBOX, mode=0o700, exist_ok=True)
+
+    argv = [ELDR_CHAT, "--json", "--state", SEAT, "listen", "--outbox", OUTBOX]
+    env = {
+        "PATH": CHILD_PATH,
+        "HOME": HOME,
+        "ELDR_CHAT_PASSPHRASE_FILE": PASSFILE,
+    }
+    child = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=None, encoding="utf-8", errors="replace")
+
+    state = {"stop": False}
+
+    def on_term(signum, frame):
+        state["stop"] = True
+        if child.poll() is None:
+            child.terminate()
+
+    signal.signal(signal.SIGTERM, on_term)
+    signal.signal(signal.SIGINT, on_term)
+
+    feed = Feed(FEED)
+    for line in child.stdout:
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(ev, dict):
+            continue
+        try:
+            rec = to_record(ev)
+            if rec is not None:
+                feed.append(rec)
+        except OSError as exc:
+            # Keep draining eldr-chat's stdout even if one write fails.
+            sys.stderr.write("eldr-seat-listen: feed write failed: %s\n" % type(exc).__name__)
+
+    rc = child.wait()
+    if state["stop"]:
+        return 0
+    sys.stderr.write("eldr-seat-listen: eldr-chat exited unexpectedly (rc=%s)\n" % rc)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[Unit]
+Description=Eldr human seat listener (owner)
+Documentation=file:%h/.hermes/plugins/eldr/README.md
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I %h/.hermes/eldr/bin/eldr-seat-listen
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=default.target

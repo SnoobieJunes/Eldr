@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Install as /etc/systemd/system/eldr-sandbox.service. Replace <host-user> in User= and Group=
+# with the account that runs the VM. That account must own ELDR_SANDBOX_DIR (default
+# /var/lib/eldr-sandbox) and be in the kvm group. %h is that account's home directory.
+[Unit]
+Description=eldr-sandbox VM (QEMU/KVM; isolated agent box for the Eldr PoC)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# REPLACE <host-user> with your login name (both lines). If you change ELDR_SANDBOX_DIR in
+# run.sh, change the monitor socket path in ExecStop too.
+User=<host-user>
+Group=<host-user>
+SupplementaryGroups=kvm
+ExecStart=%h/eldr-sandbox/run.sh
+ExecStop=/bin/sh -c 'echo system_powerdown | socat - UNIX-CONNECT:/var/lib/eldr-sandbox/monitor.sock; sleep 30'
+TimeoutStopSec=60
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

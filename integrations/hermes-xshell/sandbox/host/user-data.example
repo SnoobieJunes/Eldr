@@ -1,0 +1,24 @@
+#cloud-config
+# Example seed for eldr-sandbox. Keep the first line. Replace the SSH key below with your own
+# admin public key (cat ~/.ssh/eldr_sandbox_ed25519.pub). Build the seed with:
+#   cloud-localds seed.iso user-data meta-data
+hostname: eldr-sandbox
+timezone: UTC
+ssh_pwauth: false
+disable_root: true
+users:
+  - name: eldr
+    shell: /bin/bash
+    groups: [sudo]
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    lock_passwd: true
+    ssh_authorized_keys:
+      - ssh-ed25519 AAAA…REPLACE_WITH_YOUR_ADMIN_KEY
+package_update: true
+packages: [build-essential, git, curl, ca-certificates, pkg-config, libssl-dev, socat, jq, unzip, python3, gnupg2, binutils, libc6-dev, libcurl4-openssl-dev, libedit2, libgcc-13-dev, libncurses-dev, libpython3-dev, libsqlite3-0, libsqlite3-dev, libstdc++-13-dev, libxml2-dev, libz3-dev, tzdata, zlib1g-dev, libtss2-dev, libfido2-dev, qemu-guest-agent]
+swap:
+  filename: /swapfile
+  size: 8G
+  maxsize: 8G
+runcmd:
+  - [systemctl, enable, --now, qemu-guest-agent]
